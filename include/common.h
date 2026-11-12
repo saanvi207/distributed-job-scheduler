@@ -13,8 +13,6 @@
 #define DEFAULT_DISCOVERY_PORT 9999
 #define USERNAME_MAX_LEN 31
 #define HOST_MAX_LEN 255
-#define PATH_MAX_LEN 1023
-#define HASH_HEX_LEN 64
 
 struct sched_addr {
     bool set;
@@ -25,7 +23,5 @@ struct sched_addr {
 #include "args.h"
 #include "log.h"
 #include "states.h"
-#include "wire.h"
-#include "protocol.h"
 
 #endif

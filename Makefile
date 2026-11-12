@@ -10,6 +10,13 @@ CC ?= cc
 CSTD := -std=c23
 POSIX := -D_POSIX_C_SOURCE=200809L
 
+# strict POSIX hides _SC_NPROCESSORS_ONLN and _SC_PHYS_PAGES on macOS
+ifeq ($(shell uname -s),Darwin)
+  POSIX += -D_DARWIN_C_SOURCE
+else
+  POSIX += -D_DEFAULT_SOURCE
+endif
+
 WARNINGS := -Wall -Wextra -Wpedantic \
             -Wshadow -Wconversion -Wsign-conversion -Wdouble-promotion \
             -Wcast-qual -Wcast-align -Wpointer-arith -Wbad-function-cast \
