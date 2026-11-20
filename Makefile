@@ -7,7 +7,9 @@
 
 CC ?= cc
 
-CSTD := -std=c23
+# C23. GCC >= 14 / Clang >= 18 call it -std=c23; GCC 9-13 / Clang 9-17 only know the
+# older name -std=c2x (same standard, draft name). Use whichever this compiler accepts.
+CSTD := $(shell echo 'int x;' | $(CC) -std=c23 -x c -c - -o /dev/null >/dev/null 2>&1 && echo -std=c23 || echo -std=c2x)
 POSIX := -D_POSIX_C_SOURCE=200809L
 
 # strict POSIX hides _SC_NPROCESSORS_ONLN and _SC_PHYS_PAGES on macOS
@@ -17,25 +19,26 @@ else
   POSIX += -D_DEFAULT_SOURCE
 endif
 
-WARNINGS := -Wall -Wextra -Wpedantic \
+# Probe each warning flag so old/new GCC and Clang never fail on an unknown option.
+cc-option = $(shell echo 'int x;' | $(CC) $(1) -Werror -x c -c - -o /dev/null >/dev/null 2>&1 && echo $(1))
+
+WANT_WARNINGS := -Wall -Wextra -Wpedantic \
             -Wshadow -Wconversion -Wsign-conversion -Wdouble-promotion \
             -Wcast-qual -Wcast-align -Wpointer-arith -Wbad-function-cast \
             -Wstrict-prototypes -Wmissing-prototypes -Wmissing-declarations \
             -Wold-style-definition -Wredundant-decls -Wnested-externs \
             -Wwrite-strings -Wformat=2 -Wundef -Wfloat-equal -Wvla \
-            -Wswitch-enum -Wimplicit-fallthrough -Wnull-dereference
+            -Wswitch-enum -Wimplicit-fallthrough -Wnull-dereference \
+            -Wshorten-64-to-32 -Wcomma -Wassign-enum \
+            -Wconditional-uninitialized -Wloop-analysis \
+            -Wunreachable-code-aggressive \
+            -Wlogical-op -Wduplicated-cond -Wduplicated-branches \
+            -Wjump-misses-init -Wformat-signedness \
+            -Wformat-overflow=2 -Wformat-truncation=2 \
+            -Wstringop-overflow=4 -Wcast-align=strict \
+            -Wtrampolines -Wmissing-include-dirs
 
-ifneq ($(shell $(CC) --version 2>/dev/null | grep -i clang),)
-  WARNINGS += -Wshorten-64-to-32 -Wcomma -Wassign-enum \
-              -Wconditional-uninitialized -Wloop-analysis \
-              -Wunreachable-code-aggressive
-else
-  WARNINGS += -Wlogical-op -Wduplicated-cond -Wduplicated-branches \
-              -Wjump-misses-init -Wformat-signedness \
-              -Wformat-overflow=2 -Wformat-truncation=2 \
-              -Wstringop-overflow=4 -Wcast-align=strict \
-              -Wtrampolines -Wmissing-include-dirs
-endif
+WARNINGS := $(foreach w,$(WANT_WARNINGS),$(call cc-option,$(w)))
 
 CFLAGS   ?= -O2
 CPPFLAGS += -Iinclude -MMD -MP $(POSIX)
@@ -43,38 +46,34 @@ LDFLAGS  ?=
 LDLIBS   ?=
 
 BUILD := build
-BIN   := bin
+# The spec runs ./scheduler, ./worker and ./client from the project root, so the
+# binaries are built here (the sources live in src/ to avoid a name clash).
+PROGS := scheduler client worker
 
 COMMON_SRCS := $(wildcard include/*.c)
 COMMON_OBJS := $(COMMON_SRCS:%.c=$(BUILD)/%.o)
 
-SCHED_SRCS  := $(wildcard scheduler/*.c)
-CLIENT_SRCS := $(wildcard client/*.c)
-WORKER_SRCS := $(wildcard worker/*.c)
+SCHED_SRCS  := $(wildcard src/scheduler/*.c)
+CLIENT_SRCS := $(wildcard src/client/*.c)
+WORKER_SRCS := $(wildcard src/worker/*.c)
 
 SCHED_OBJS  := $(SCHED_SRCS:%.c=$(BUILD)/%.o)  $(COMMON_OBJS)
 CLIENT_OBJS := $(CLIENT_SRCS:%.c=$(BUILD)/%.o) $(COMMON_OBJS)
 WORKER_OBJS := $(WORKER_SRCS:%.c=$(BUILD)/%.o) $(COMMON_OBJS)
 
-.PHONY: all sch scheduler client worker clean
+.PHONY: all sch clean
 
-all: scheduler client worker
+all: $(PROGS)
 
-sch:       scheduler
-scheduler: $(BIN)/scheduler
-client:    $(BIN)/client
-worker:    $(BIN)/worker
+sch: scheduler
 
-$(BIN)/scheduler: $(SCHED_OBJS)
-	@mkdir -p $(@D)
+scheduler: $(SCHED_OBJS)
 	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
-$(BIN)/client: $(CLIENT_OBJS)
-	@mkdir -p $(@D)
+client: $(CLIENT_OBJS)
 	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
-$(BIN)/worker: $(WORKER_OBJS)
-	@mkdir -p $(@D)
+worker: $(WORKER_OBJS)
 	$(CC) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
 $(BUILD)/%.o: %.c
@@ -82,6 +81,7 @@ $(BUILD)/%.o: %.c
 	$(CC) $(CSTD) $(CPPFLAGS) $(WARNINGS) $(CFLAGS) -c $< -o $@
 
 clean:
-	rm -rf $(BUILD) $(BIN)
+	rm -rf $(BUILD) bin
+	rm -f $(PROGS)
 
 -include $(SCHED_OBJS:.o=.d) $(CLIENT_OBJS:.o=.d) $(WORKER_OBJS:.o=.d)
