@@ -1,0 +1,31 @@
+# Progress
+
+- [ ] 2: Scheduler startup
+  - Not done: accepting worker and client connections
+- [ ] 2B: Worker startup
+  - Not done: discovery with fallback, registering and getting a worker ID, re-registering after a lost connection, reading commands from stdin
+- [ ] 2C: Scheduler discovery
+  - Not done: worker using it, running it again after a dropped connection, testing across machines on Linux and macOS
+- [ ] 3: Client login
+  - Not done: scheduler accepting the login and replying, resending the username after a reconnect, scheduler handling duplicate names and naming users in its logs
+- [ ] 3: Client commands, submit flags and events
+- [ ] 4A: Concurrency model
+- [ ] 4B: Scheduling algorithms
+- [ ] 4C: Heartbeats and fault tolerance
+- [ ] 4D: Load-aware scheduling
+- [ ] 5A: Isolating and limiting a job
+- [ ] 5B: Output capture
+- [ ] 5C: Cancellation
+- [ ] 5D: Live resource telemetry
+- [ ] 5E: Crash diagnosis
+- [ ] 6: Streaming logs
+- [ ] 7: Logging
+  - Not done: worker `[WORKER <id>]` tag, logging every worker and job state change, scheduling decision and discovery outcome
+- [ ] 8: Job dependencies and groups
+- [ ] 9: Graceful worker draining
+- [ ] 10: Preemptible jobs
+- [ ] 11: Fair-share user quotas
+- [ ] 12: Recurring (cron) jobs
+- [ ] 13: Executable caching
+  - Not done: sending binaries to workers, the worker cache, preferring workers that have the program, the cache size limit
+- [ ] 14: Checkpoints and live job migration
