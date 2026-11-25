@@ -2,7 +2,9 @@
 #define CLIENT_H
 
 #include "common.h"
+
 #include "config.h"
+#include "conn.h"
 #include "login.h"
 
 #endif

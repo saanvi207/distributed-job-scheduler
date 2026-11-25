@@ -1,25 +1,34 @@
 #include "client.h"
 
-bool login_prompt_username(char *out)
-{
-    char line[256];
+bool login_prompt_username(char *out) {
+	char line[256];
 
-    while (true) {
-        printf("Username: ");
-        fflush(stdout);
+	while (true) {
+		printf("Username: ");
+		fflush(stdout);
 
-        if (fgets(line, sizeof(line), stdin) == NULL)
-            return false;
+		if (fgets(line, sizeof(line), stdin) == NULL)
+			return false;
 
-        size_t len = strlen(line);
-        if (len > 0 && line[len - 1] == '\n')
-            line[len - 1] = '\0';
+		size_t len = strlen(line);
+		if (len > 0 && line[len - 1] == '\n')
+			line[len - 1] = '\0';
 
-        if (username_valid(line)) {
-            strcpy(out, line);
-            return true;
-        }
+		if (username_valid(line)) {
+			strcpy(out, line);
+			return true;
+		}
 
-        printf("Invalid username. Use 1-%d letters, digits, '_', '-' or '.'.\n", USERNAME_MAX_LEN);
-    }
+		printf("Invalid username. Use 1-%d letters, digits, '_', '-' or '.'.\n", USERNAME_MAX_LEN);
+	}
+}
+
+bool login_send_hello(int fd, const char *username) {
+	struct buf b;
+
+	buf_init(&b);
+	buf_put_str(&b, username);
+	int rc = buf_send(fd, MSG_HELLO, &b);
+	buf_free(&b);
+	return rc == 0;
 }

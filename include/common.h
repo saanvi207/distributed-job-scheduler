@@ -1,23 +1,39 @@
 #ifndef COMMON_H
 #define COMMON_H
 
+#include <arpa/inet.h>
 #include <errno.h>
 #include <limits.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "sha1.h"
 
 #define DEFAULT_DISCOVERY_PORT 9999
+#define DISCOVERY_TIMEOUT_MS   2000
+#define DISCOVERY_RETRIES      3
+#define DISCOVERY_REQUEST      "OSN_DISCOVER"
+#define DISCOVERY_REPLY_PREFIX "OSN_SCHEDULER " // followed by the TCP port
+
+#define LISTEN_BACKLOG   64
 #define USERNAME_MAX_LEN 31
-#define HOST_MAX_LEN 255
+#define MSG_MAX_PAYLOAD  (64u * 1024u * 1024u) // fits binary transfers
 
 struct sched_addr {
-    bool set;
-    char host[HOST_MAX_LEN + 1];
-    int port;
+	bool set;
+	char host[INET_ADDRSTRLEN];
+	int port;
 };
 
 #include "args.h"
