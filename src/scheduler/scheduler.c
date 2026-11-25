@@ -28,18 +28,40 @@ int main(int argc, char *argv[]) {
 	log_line("Discovery responder listening on UDP port %d.", cfg.discovery_port);
 	log_line("Listening for incoming connections...");
 
-	// todo (Part 2B): accept workers/clients on listen_fd
 	for (;;) {
-		struct pollfd pfd = {.fd = disc_fd, .events = POLLIN, .revents = 0};
+		struct pollfd pfds[2 + MAX_CONNECTIONS];
+		struct conn *owner[2 + MAX_CONNECTIONS] = {0};
+		int n = 2;
 
-		if (poll(&pfd, 1, -1) < 0) {
+		memset(pfds, 0, sizeof(pfds));
+		pfds[0].fd = listen_fd;
+		pfds[0].events = POLLIN;
+		pfds[1].fd = disc_fd;
+		pfds[1].events = POLLIN;
+		for (int i = 0; i < MAX_CONNECTIONS; i++) {
+			if (conns[i].used) {
+				pfds[n].fd = conns[i].fd;
+				pfds[n].events = POLLIN;
+				owner[n] = &conns[i];
+				n++;
+			}
+		}
+
+		if (poll(pfds, (nfds_t)n, -1) < 0) {
 			if (errno == EINTR)
 				continue;
 			log_line("Error: poll failed: %s", strerror(errno));
 			break;
 		}
-		if (pfd.revents & POLLIN)
+
+		if (pfds[0].revents & POLLIN)
+			conn_accept(listen_fd);
+		if (pfds[1].revents & POLLIN)
 			responder_handle(disc_fd, cfg.port);
+		for (int k = 2; k < n; k++) {
+			if (pfds[k].revents != 0)
+				conn_read(owner[k]);
+		}
 	}
 
 	close(disc_fd);

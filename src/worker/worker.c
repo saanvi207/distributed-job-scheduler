@@ -8,6 +8,8 @@ int main(int argc, char *argv[]) {
 		return 1;
 	}
 
+	// no ID until the scheduler registers us
+	log_set_tag("WORKER");
 	config_clamp(&cfg);
 
 	// todo: replace with actual code

@@ -67,12 +67,12 @@ void config_clamp(struct config *cfg) {
 	long ram_mb = hostinfo_total_ram_mb();
 
 	if (cores > 0 && cfg->cores > cores) {
-		printf("[WORKER] WARNING: -cores %d is more than this machine has; clamping to %ld.\n", cfg->cores, cores);
+		log_line("WARNING: -cores %d is more than this machine has; clamping to %ld.", cfg->cores, cores);
 		cfg->cores = (int)cores;
 	}
 
 	if (ram_mb > 0 && cfg->ram_mb > ram_mb) {
-		printf("[WORKER] WARNING: -ram %d is more than this machine has; clamping to %ld MB.\n", cfg->ram_mb, ram_mb);
+		log_line("WARNING: -ram %d is more than this machine has; clamping to %ld MB.", cfg->ram_mb, ram_mb);
 		cfg->ram_mb = (int)ram_mb;
 	}
 }

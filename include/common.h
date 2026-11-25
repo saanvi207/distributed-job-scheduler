@@ -27,8 +27,10 @@
 #define DISCOVERY_REPLY_PREFIX "OSN_SCHEDULER " // followed by the TCP port
 
 #define LISTEN_BACKLOG   64
+#define MAX_CONNECTIONS  128 // scheduler's connection table
 #define USERNAME_MAX_LEN 31
-#define MSG_MAX_PAYLOAD  (64u * 1024u * 1024u) // fits binary transfers
+#define MSG_HEADER_SIZE  8               // u32 type + u32 length
+#define MSG_MAX_PAYLOAD  (1024u * 1024u) // bigger data, like binaries, goes in chunks
 
 struct sched_addr {
 	bool set;

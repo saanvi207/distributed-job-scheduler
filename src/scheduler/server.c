@@ -11,6 +11,13 @@ int server_listen(int port) {
 		return -1;
 	}
 
+	// non-blocking so accept() can't stall the loop if a client gives up between poll() and accept()
+	int flags = fcntl(fd, F_GETFL, 0);
+	if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
+		close(fd);
+		return -1;
+	}
+
 	struct sockaddr_in addr;
 	memset(&addr, 0, sizeof(addr));
 	addr.sin_family = AF_INET;
