@@ -1,13 +1,11 @@
 # Progress
 
-- [ ] 2: Scheduler startup
-  - Not done: accepting worker and client connections
+- [x] 2: Scheduler startup
 - [ ] 2B: Worker startup
   - Not done: discovery with fallback, registering and getting a worker ID, re-registering after a lost connection, reading commands from stdin
 - [ ] 2C: Scheduler discovery
-  - Not done: worker using it, running it again after a dropped connection, testing across machines on Linux and macOS
-- [ ] 3: Client login
-  - Not done: scheduler accepting the login and replying, resending the username after a reconnect, scheduler handling duplicate names and naming users in its logs
+  - Not done: worker using it (at startup and after a dropped connection), testing across machines on Linux and macOS
+- [x] 3: Client login
 - [ ] 3: Client commands, submit flags and events
 - [ ] 4A: Concurrency model
 - [ ] 4B: Scheduling algorithms

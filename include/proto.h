@@ -6,6 +6,7 @@
 
 enum msg_type {
 	MSG_HELLO = 1, // client -> scheduler: str username, the first message
+	MSG_HELLO_OK,  // scheduler -> client: empty, the login was accepted
 };
 
 #endif

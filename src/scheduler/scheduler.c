@@ -42,6 +42,8 @@ int main(int argc, char *argv[]) {
 			if (conns[i].used) {
 				pfds[n].fd = conns[i].fd;
 				pfds[n].events = POLLIN;
+				if (conns[i].out.len > 0)
+					pfds[n].events = POLLIN | POLLOUT;
 				owner[n] = &conns[i];
 				n++;
 			}
@@ -59,8 +61,12 @@ int main(int argc, char *argv[]) {
 		if (pfds[1].revents & POLLIN)
 			responder_handle(disc_fd, cfg.port);
 		for (int k = 2; k < n; k++) {
-			if (pfds[k].revents != 0)
-				conn_read(owner[k]);
+			struct conn *c = owner[k];
+
+			if (pfds[k].revents & POLLOUT)
+				conn_write(c);
+			if (c->used && (pfds[k].revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL)))
+				conn_read(c);
 		}
 	}
 

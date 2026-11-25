@@ -12,6 +12,7 @@ static void handle_hello(struct conn *c, struct reader *r) {
 	c->kind = CONN_CLIENT;
 	strcpy(c->user, user);
 	log_line("Client '%s' logged in from %s", c->user, c->ip);
+	conn_send(c, MSG_HELLO_OK, NULL, 0);
 }
 
 void handle_message(struct conn *c, uint32_t type, struct reader *r) {
@@ -25,5 +26,5 @@ void handle_message(struct conn *c, uint32_t type, struct reader *r) {
 		return;
 	}
 
-	log_line("Ignoring message of unknown type %u from client '%s'", type, c->user);
+	log_line("Ignoring unexpected message type %u from client '%s'", type, c->user);
 }

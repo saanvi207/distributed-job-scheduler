@@ -6,5 +6,6 @@
 #include "config.h"
 #include "conn.h"
 #include "login.h"
+#include "prompt.h"
 
 #endif

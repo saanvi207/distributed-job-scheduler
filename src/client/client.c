@@ -10,6 +10,8 @@ int main(int argc, char *argv[]) {
 
 	// a closed scheduler socket must give us EPIPE, not kill the client
 	signal(SIGPIPE, SIG_IGN);
+	// unbuffered, so fgets() at the username prompt can't hide later lines from the prompt loop's read()
+	setvbuf(stdin, NULL, _IONBF, 0);
 
 	int fd = conn_open(&cfg);
 	if (fd < 0)
@@ -24,15 +26,13 @@ int main(int argc, char *argv[]) {
 		cfg.has_username = true;
 	}
 
-	if (!login_send_hello(fd, cfg.username)) {
-		fprintf(stderr, "[Client] Error: lost connection to scheduler: %s\n", strerror(errno));
+	if (!login_hello(fd, cfg.username)) {
+		fprintf(stderr, "[Client] Error: the scheduler did not accept the login.\n");
 		close(fd);
 		return EXIT_FAILURE;
 	}
-	// todo: wait for the scheduler to accept the login
 	printf("Logged in as %s.\n", cfg.username);
 
-	// todo: client> prompt
-	close(fd);
+	prompt_run(fd, &cfg);
 	return EXIT_SUCCESS;
 }

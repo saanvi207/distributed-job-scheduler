@@ -39,22 +39,15 @@ void conn_accept(int listen_fd) {
 	c->fd = fd;
 	c->kind = CONN_NEW;
 	strcpy(c->ip, ip);
+	buf_init(&c->in);
+	buf_init(&c->out);
 }
 
-static bool append_input(struct conn *c, const uint8_t *data, size_t n) {
-	if (c->in_len + n > c->in_cap) {
-		size_t cap = c->in_cap ? c->in_cap : 65536;
-		while (cap < c->in_len + n)
-			cap *= 2;
-		uint8_t *grown = realloc(c->in, cap);
-		if (grown == NULL)
-			return false;
-		c->in = grown;
-		c->in_cap = cap;
-	}
-	memcpy(c->in + c->in_len, data, n);
-	c->in_len += n;
-	return true;
+static void drop_front(struct buf *b, size_t n) {
+	if (n == 0)
+		return;
+	memmove(b->data, b->data + n, b->len - n);
+	b->len -= n;
 }
 
 void conn_read(struct conn *c) {
@@ -73,16 +66,17 @@ void conn_read(struct conn *c) {
 		return;
 	}
 
-	if (!append_input(c, chunk, (size_t)n)) {
+	buf_put_raw(&c->in, chunk, (size_t)n);
+	if (c->in.failed) {
 		log_line("Error: out of memory reading from %s", c->ip);
 		conn_close(c);
 		return;
 	}
 
 	size_t done = 0;
-	while (c->in_len - done >= MSG_HEADER_SIZE) {
+	while (c->in.len - done >= MSG_HEADER_SIZE) {
 		struct reader hdr;
-		reader_init(&hdr, c->in + done, MSG_HEADER_SIZE);
+		reader_init(&hdr, c->in.data + done, MSG_HEADER_SIZE);
 		uint32_t type = reader_u32(&hdr);
 		uint32_t len = reader_u32(&hdr);
 
@@ -91,11 +85,11 @@ void conn_read(struct conn *c) {
 			conn_close(c);
 			return;
 		}
-		if (c->in_len - done - MSG_HEADER_SIZE < len)
+		if (c->in.len - done - MSG_HEADER_SIZE < len)
 			break;
 
 		struct reader body;
-		reader_init(&body, c->in + done + MSG_HEADER_SIZE, len);
+		reader_init(&body, c->in.data + done + MSG_HEADER_SIZE, len);
 		done += MSG_HEADER_SIZE + len;
 
 		handle_message(c, type, &body);
@@ -103,8 +97,41 @@ void conn_read(struct conn *c) {
 			return;
 	}
 
-	memmove(c->in, c->in + done, c->in_len - done);
-	c->in_len -= done;
+	drop_front(&c->in, done);
+}
+
+void conn_write(struct conn *c) {
+	ssize_t n = write(c->fd, c->out.data, c->out.len);
+	if (n < 0) {
+		if (errno == EAGAIN || errno == EINTR)
+			return;
+		conn_close(c);
+		return;
+	}
+	drop_front(&c->out, (size_t)n);
+}
+
+// queues one message; the main loop sends it when the socket has room
+bool conn_send(struct conn *c, uint32_t type, const void *payload, size_t len) {
+	if (len > MSG_MAX_PAYLOAD) {
+		log_line("Error: not sending a %zu byte message to %s, it is over the limit", len, c->ip);
+		return false;
+	}
+	if (c->out.len + MSG_HEADER_SIZE + len > SEND_QUEUE_MAX) {
+		log_line("Closing connection from %s: it stopped reading", c->ip);
+		conn_close(c);
+		return false;
+	}
+
+	buf_put_u32(&c->out, type);
+	buf_put_u32(&c->out, (uint32_t)len);
+	buf_put_raw(&c->out, payload, len);
+	if (c->out.failed) {
+		log_line("Error: out of memory sending to %s", c->ip);
+		conn_close(c);
+		return false;
+	}
+	return true;
 }
 
 void conn_close(struct conn *c) {
@@ -112,6 +139,7 @@ void conn_close(struct conn *c) {
 		log_line("Client '%s' disconnected", c->user);
 
 	close(c->fd);
-	free(c->in);
+	buf_free(&c->in);
+	buf_free(&c->out);
 	memset(c, 0, sizeof(*c));
 }

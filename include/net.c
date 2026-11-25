@@ -112,7 +112,7 @@ void buf_free(struct buf *b) {
 	buf_init(b);
 }
 
-static void buf_append(struct buf *b, const void *p, size_t n) {
+void buf_put_raw(struct buf *b, const void *p, size_t n) {
 	if (b->failed || n == 0)
 		return;
 
@@ -134,7 +134,7 @@ static void buf_append(struct buf *b, const void *p, size_t n) {
 
 void buf_put_u32(struct buf *b, uint32_t v) {
 	uint32_t be = htonl(v);
-	buf_append(b, &be, sizeof(be));
+	buf_put_raw(b, &be, sizeof(be));
 }
 
 void buf_put_i32(struct buf *b, int32_t v) {
@@ -152,7 +152,7 @@ void buf_put_bytes(struct buf *b, const void *p, size_t n) {
 		return;
 	}
 	buf_put_u32(b, (uint32_t)n);
-	buf_append(b, p, n);
+	buf_put_raw(b, p, n);
 }
 
 void buf_put_str(struct buf *b, const char *s) {

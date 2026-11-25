@@ -27,7 +27,8 @@
 #define DISCOVERY_REPLY_PREFIX "OSN_SCHEDULER " // followed by the TCP port
 
 #define LISTEN_BACKLOG   64
-#define MAX_CONNECTIONS  128 // scheduler's connection table
+#define MAX_CONNECTIONS  128                  // scheduler's connection table
+#define SEND_QUEUE_MAX   (4u * 1024u * 1024u) // a peer with more than this unsent gets disconnected
 #define USERNAME_MAX_LEN 31
 #define MSG_HEADER_SIZE  8               // u32 type + u32 length
 #define MSG_MAX_PAYLOAD  (1024u * 1024u) // bigger data, like binaries, goes in chunks

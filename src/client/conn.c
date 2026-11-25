@@ -34,3 +34,19 @@ int conn_open(const struct config *cfg) {
 	printf("[Client] Connected to Scheduler.\n");
 	return fd;
 }
+
+// after a dropped connection: find the scheduler again and log back in without asking for the name
+int conn_reconnect(const struct config *cfg) {
+	for (;;) {
+		int fd = conn_open(cfg);
+		if (fd >= 0) {
+			if (login_hello(fd, cfg->username)) {
+				printf("Logged in as %s.\n", cfg->username);
+				return fd;
+			}
+			close(fd);
+		}
+		printf("[Client] Could not reconnect, trying again in 2 s...\n");
+		sleep(2);
+	}
+}

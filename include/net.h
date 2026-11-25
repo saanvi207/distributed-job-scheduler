@@ -20,6 +20,7 @@ struct buf {
 
 void buf_init(struct buf *b);
 void buf_free(struct buf *b);
+void buf_put_raw(struct buf *b, const void *p, size_t n); // no length prefix
 void buf_put_u32(struct buf *b, uint32_t v);
 void buf_put_i32(struct buf *b, int32_t v);
 void buf_put_u64(struct buf *b, uint64_t v);
