@@ -33,6 +33,7 @@ int main(int argc, char *argv[]) {
 	}
 	printf("Logged in as %s.\n", cfg.username);
 
-	prompt_run(fd, &cfg);
+	if (!prompt_run(fd, &cfg))
+		return EXIT_FAILURE;
 	return EXIT_SUCCESS;
 }

@@ -137,6 +137,11 @@ bool conn_send(struct conn *c, uint32_t type, const void *payload, size_t len) {
 void conn_close(struct conn *c) {
 	if (c->kind == CONN_CLIENT)
 		log_line("Client '%s' disconnected", c->user);
+	if (c->kind == CONN_WORKER) {
+		// todo (4C): SUSPECTED, then DEAD, on the heartbeat timeline
+		log_line("Worker %d disconnected", c->worker->id);
+		c->worker->conn = NULL;
+	}
 
 	close(c->fd);
 	buf_free(&c->in);

@@ -26,8 +26,13 @@
 #define DISCOVERY_REQUEST      "OSN_DISCOVER"
 #define DISCOVERY_REPLY_PREFIX "OSN_SCHEDULER " // followed by the TCP port
 
+#define RECONNECT_RETRIES       8   // after a dropped connection; then give up
+#define RECONNECT_FIRST_WAIT_MS 500 // doubles before each retry: 0.5, 1, 2 ... 64 s
+
 #define LISTEN_BACKLOG   64
 #define MAX_CONNECTIONS  128                  // scheduler's connection table
+#define MAX_WORKERS      128                  // scheduler's worker table; when full, the oldest DEAD record is reused
+#define FIRST_WORKER_ID  1001                 // like the spec's examples; IDs are never reused
 #define SEND_QUEUE_MAX   (4u * 1024u * 1024u) // a peer with more than this unsent gets disconnected
 #define USERNAME_MAX_LEN 31
 #define MSG_HEADER_SIZE  8               // u32 type + u32 length
@@ -40,6 +45,7 @@ struct sched_addr {
 };
 
 #include "args.h"
+#include "clock.h"
 #include "discovery.h"
 #include "log.h"
 #include "net.h"

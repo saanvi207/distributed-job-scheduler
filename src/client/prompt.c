@@ -10,7 +10,8 @@ static void show_prompt(void) {
 	fflush(stdout);
 }
 
-void prompt_run(int fd, const struct config *cfg) {
+// returns false if it had to give up on the scheduler
+bool prompt_run(int fd, const struct config *cfg) {
 	char input[1024];
 	size_t input_len = 0;
 
@@ -28,7 +29,8 @@ void prompt_run(int fd, const struct config *cfg) {
 			if (errno == EINTR)
 				continue;
 			fprintf(stderr, "[Client] Error: poll failed: %s\n", strerror(errno));
-			break;
+			close(fd);
+			return false;
 		}
 
 		if (pfds[1].revents != 0) {
@@ -40,6 +42,10 @@ void prompt_run(int fd, const struct config *cfg) {
 				close(fd);
 				printf("\n[Client] Lost connection to the scheduler.\n");
 				fd = conn_reconnect(cfg);
+				if (fd < 0) {
+					fprintf(stderr, "[Client] Error: could not reach the scheduler after %d retries, giving up.\n", RECONNECT_RETRIES);
+					return false;
+				}
 				show_prompt();
 				continue;
 			}
@@ -77,4 +83,5 @@ void prompt_run(int fd, const struct config *cfg) {
 	}
 
 	close(fd);
+	return true;
 }

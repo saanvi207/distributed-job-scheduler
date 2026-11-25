@@ -15,16 +15,51 @@ static void handle_hello(struct conn *c, struct reader *r) {
 	conn_send(c, MSG_HELLO_OK, NULL, 0);
 }
 
+static void handle_register(struct conn *c, struct reader *r) {
+	uint32_t cores = reader_u32(r);
+	uint32_t ram_mb = reader_u32(r);
+	uint32_t gpus = reader_u32(r);
+
+	if (r->failed || cores == 0 || ram_mb == 0 || cores > INT_MAX || ram_mb > INT_MAX || gpus > INT_MAX) {
+		log_line("Closing connection from %s: invalid registration", c->ip);
+		conn_close(c);
+		return;
+	}
+
+	struct worker *w = worker_add(c, (int)cores, (int)ram_mb, (int)gpus);
+	if (w == NULL) {
+		log_line("Refusing worker from %s: the worker table is full", c->ip);
+		conn_close(c);
+		return;
+	}
+
+	c->kind = CONN_WORKER;
+	c->worker = w;
+	log_line("Worker %d connected. Cores: %d, RAM: %dMB, GPU: %d", w->id, w->cores, w->ram_mb, w->gpus);
+
+	struct buf b;
+	buf_init(&b);
+	buf_put_u32(&b, (uint32_t)w->id);
+	if (!b.failed)
+		conn_send(c, MSG_REGISTER_OK, b.data, b.len);
+	buf_free(&b);
+}
+
 void handle_message(struct conn *c, uint32_t type, struct reader *r) {
 	if (c->kind == CONN_NEW) {
 		if (type == MSG_HELLO) {
 			handle_hello(c, r);
+		} else if (type == MSG_REGISTER) {
+			handle_register(c, r);
 		} else {
-			log_line("Closing connection from %s: first message must be a login, got type %u", c->ip, type);
+			log_line("Closing connection from %s: first message must be a login or a registration, got type %u", c->ip, type);
 			conn_close(c);
 		}
 		return;
 	}
 
-	log_line("Ignoring unexpected message type %u from client '%s'", type, c->user);
+	if (c->kind == CONN_CLIENT)
+		log_line("Ignoring unexpected message type %u from client '%s'", type, c->user);
+	else
+		log_line("Ignoring unexpected message type %u from worker %d", type, c->worker->id);
 }

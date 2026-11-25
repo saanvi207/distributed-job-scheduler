@@ -35,9 +35,18 @@ int conn_open(const struct config *cfg) {
 	return fd;
 }
 
-// after a dropped connection: find the scheduler again and log back in without asking for the name
+// after a dropped connection: find the scheduler again and log back in without asking for the name,
+// waiting longer before each retry; returns the new socket, or -1 after the last retry
 int conn_reconnect(const struct config *cfg) {
-	for (;;) {
+	long wait = RECONNECT_FIRST_WAIT_MS;
+
+	for (int retry = 0; retry <= RECONNECT_RETRIES; retry++) {
+		if (retry > 0) {
+			printf("[Client] Could not reconnect, retrying in %ld ms (%d/%d)...\n", wait, retry, RECONNECT_RETRIES);
+			sleep_ms(wait);
+			wait *= 2;
+		}
+
 		int fd = conn_open(cfg);
 		if (fd >= 0) {
 			if (login_hello(fd, cfg->username)) {
@@ -46,7 +55,6 @@ int conn_reconnect(const struct config *cfg) {
 			}
 			close(fd);
 		}
-		printf("[Client] Could not reconnect, trying again in 2 s...\n");
-		sleep(2);
 	}
+	return -1;
 }

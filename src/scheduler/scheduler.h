@@ -10,5 +10,6 @@
 #include "handle.h"
 #include "responder.h"
 #include "server.h"
+#include "workers.h"
 
 #endif

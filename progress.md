@@ -1,10 +1,9 @@
 # Progress
 
 - [x] 2: Scheduler startup
-- [ ] 2B: Worker startup
-  - Not done: discovery with fallback, registering and getting a worker ID, re-registering after a lost connection, reading commands from stdin
+- [x] 2B: Worker startup
 - [ ] 2C: Scheduler discovery
-  - Not done: worker using it (at startup and after a dropped connection), testing across machines on Linux and macOS
+  - Not done: testing across machines on Linux and macOS
 - [x] 3: Client login
 - [ ] 3: Client commands, submit flags and events
 - [ ] 4A: Concurrency model
@@ -18,9 +17,10 @@
 - [ ] 5E: Crash diagnosis
 - [ ] 6: Streaming logs
 - [ ] 7: Logging
-  - Not done: worker `[WORKER <id>]` tag, logging every worker and job state change, scheduling decision and discovery outcome
+  - Not done: logging every worker and job state change and every scheduling decision
 - [ ] 8: Job dependencies and groups
 - [ ] 9: Graceful worker draining
+  - Not done: everything except reading `drain` at the `worker>` prompt, which only says it isn't available yet
 - [ ] 10: Preemptible jobs
 - [ ] 11: Fair-share user quotas
 - [ ] 12: Recurring (cron) jobs
