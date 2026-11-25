@@ -18,7 +18,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "sha1.h"
+#include "sha256.h"
 
 #define DEFAULT_DISCOVERY_PORT 9999
 #define DISCOVERY_TIMEOUT_MS   2000
