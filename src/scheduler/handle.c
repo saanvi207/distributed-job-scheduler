@@ -58,8 +58,13 @@ void handle_message(struct conn *c, uint32_t type, struct reader *r) {
 		return;
 	}
 
-	if (c->kind == CONN_CLIENT)
-		log_line("Ignoring unexpected message type %u from client '%s'", type, c->user);
-	else
-		log_line("Ignoring unexpected message type %u from worker %d", type, c->worker->id);
+	if (c->kind == CONN_CLIENT) {
+		if (type == MSG_NODES)
+			cmd_nodes(c);
+		else
+			log_line("Ignoring unexpected message type %u from client '%s'", type, c->user);
+		return;
+	}
+
+	log_line("Ignoring unexpected message type %u from worker %d", type, c->worker->id);
 }

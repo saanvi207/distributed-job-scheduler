@@ -34,3 +34,17 @@ struct worker *worker_add(struct conn *c, int cores, int ram_mb, int gpus) {
 	w->conn = c;
 	return w;
 }
+
+const char *worker_state_name(enum worker_state state) {
+	switch (state) {
+	case WORKER_ALIVE:
+		return "ALIVE";
+	case WORKER_SUSPECTED:
+		return "SUSPECTED";
+	case WORKER_DEAD:
+		return "DEAD";
+	case WORKER_DRAINING:
+		return "DRAINING";
+	}
+	return "UNKNOWN";
+}

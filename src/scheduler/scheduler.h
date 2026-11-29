@@ -5,6 +5,7 @@
 
 #include "common.h"
 
+#include "commands.h"
 #include "config.h"
 #include "conn.h"
 #include "handle.h"

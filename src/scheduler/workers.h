@@ -14,5 +14,6 @@ struct worker {
 extern struct worker workers[MAX_WORKERS];
 
 struct worker *worker_add(struct conn *c, int cores, int ram_mb, int gpus);
+const char *worker_state_name(enum worker_state state);
 
 #endif
