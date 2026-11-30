@@ -14,7 +14,9 @@
 - [ ] 4C: Heartbeats and fault tolerance
 - [ ] 4D: Load-aware scheduling
 - [ ] 5A: Isolating and limiting a job
+  - Not done: chown to `nobody`, dropping privileges, the three rlimits, the wall-clock and macOS memory kills (the job folder is done)
 - [ ] 5B: Output capture
+  - Not done: sending output every 500 ms and `JOB_DONE` to the scheduler, deleting the job folder afterwards (output already goes to `output.log`)
 - [ ] 5C: Cancellation
 - [ ] 5D: Live resource telemetry
 - [ ] 5E: Crash diagnosis

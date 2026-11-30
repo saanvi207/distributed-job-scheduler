@@ -40,6 +40,9 @@
 #define PRIO_LOWEST      3
 #define TICK_MS          1000 // the scheduler runs a scheduling pass at least this often
 #define AGING_SECONDS    10   // each this many seconds in the queue improves a job's priority by 1 (PRIORITY)
+#define WORKER_MAX_JOBS  64   // jobs one worker runs at once
+#define WORKER_TICK_MS   500  // how often the worker checks on its jobs
+#define HASH_HEX_LEN     64   // a SHA-256 written as hex
 #define MSG_HEADER_SIZE  8               // u32 type + u32 length
 #define MSG_MAX_PAYLOAD  (1024u * 1024u) // bigger data, like binaries, goes in chunks
 
