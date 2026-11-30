@@ -2,6 +2,7 @@
 #define SCHEDULER_H
 
 #include <fcntl.h>
+#include <sys/stat.h>
 
 #include "common.h"
 
@@ -9,6 +10,7 @@
 #include "config.h"
 #include "conn.h"
 #include "handle.h"
+#include "jobs.h"
 #include "responder.h"
 #include "server.h"
 #include "workers.h"

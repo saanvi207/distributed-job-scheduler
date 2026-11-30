@@ -3,53 +3,13 @@
 static const struct config *config;
 static int sched_fd = -1;
 static bool waiting = false; // a command was sent and its REPLY hasn't arrived yet
+static uint32_t waiting_for; // the message type of that command
 static char input[1024];
 static size_t input_len = 0;
 
 static void show_prompt(void) {
 	printf("client> ");
 	fflush(stdout);
-}
-
-// splits a line on spaces and tabs; returns the number of words, or -1 if there are more than max
-static int split_words(char *line, char *words[], int max) {
-	int n = 0;
-
-	char *w = strtok(line, " \t\r");
-	while (w != NULL) {
-		if (n == max)
-			return -1;
-		words[n] = w;
-		n++;
-		w = strtok(NULL, " \t\r");
-	}
-	return n;
-}
-
-// returns true if it sent a command, which then waits for its reply
-static bool run_command(char *line) {
-	char *words[32];
-	int n = split_words(line, words, (int)(sizeof(words) / sizeof(words[0])));
-
-	if (n == 0)
-		return false;
-	if (n < 0) {
-		printf("[Client] Too many words in the command.\n");
-		return false;
-	}
-
-	if (strcmp(words[0], "nodes") == 0) {
-		if (n != 1) {
-			printf("[Client] Usage: nodes\n");
-			return false;
-		}
-		// a failed send means the socket is broken; the next poll() sees that and reconnects
-		proto_send(sched_fd, MSG_NODES, NULL, 0);
-		return true;
-	}
-
-	printf("[Client] Unknown command '%s'.\n", words[0]);
-	return false;
 }
 
 // runs the complete lines typed so far, stopping at a command that waits for its reply
@@ -60,7 +20,7 @@ static void run_input(void) {
 		if (input[i] != '\n')
 			continue;
 		input[i] = '\0';
-		waiting = run_command(input + start);
+		waiting = command_run(sched_fd, input + start, &waiting_for);
 		start = i + 1;
 		if (!waiting)
 			show_prompt();
@@ -92,7 +52,7 @@ static bool handle_message(uint32_t type, const uint8_t *payload, size_t len) {
 	reader_init(&r, payload, len);
 
 	if (type == MSG_REPLY) {
-		reader_u32(&r); // the status; the text already says what happened
+		uint32_t status = reader_u32(&r);
 		const uint8_t *text;
 		size_t text_len = reader_bytes(&r, &text);
 		if (r.failed)
@@ -103,10 +63,7 @@ static bool handle_message(uint32_t type, const uint8_t *payload, size_t len) {
 			return true;
 		}
 
-		if (text_len > 0) {
-			fwrite(text, 1, text_len, stdout);
-			printf("\n");
-		}
+		command_reply(waiting_for, status, text, text_len);
 		waiting = false;
 		show_prompt();
 		run_input(); // lines typed while we waited

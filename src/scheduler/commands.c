@@ -30,6 +30,147 @@ static void send_reply(struct conn *c, enum reply_status status, const struct bu
 	buf_free(&b);
 }
 
+static void send_reply_str(struct conn *c, enum reply_status status, const char *s) {
+	struct buf text;
+
+	buf_init(&text);
+	buf_put_raw(&text, s, strlen(s));
+	send_reply(c, status, &text);
+	buf_free(&text);
+}
+
+// the client checked these already, but any program can connect and send a SUBMIT
+static bool submit_valid(const char *path, uint32_t cores, uint32_t ram_mb, uint32_t time_s, uint32_t prio, uint32_t gpus, char *err, size_t err_size) {
+	if (path[0] == '\0') {
+		snprintf(err, err_size, "missing program path");
+		return false;
+	}
+	if (cores < 1 || cores > INT_MAX) {
+		snprintf(err, err_size, "-cores must be at least 1");
+		return false;
+	}
+	if (ram_mb < 1 || ram_mb > INT_MAX) {
+		snprintf(err, err_size, "-ram must be at least 1 MB");
+		return false;
+	}
+	if (time_s < 1 || time_s > INT_MAX) {
+		snprintf(err, err_size, "-time must be at least 1 second");
+		return false;
+	}
+	if (prio < PRIO_HIGHEST || prio > PRIO_LOWEST) {
+		snprintf(err, err_size, "-prio must be %d to %d", PRIO_HIGHEST, PRIO_LOWEST);
+		return false;
+	}
+	if (gpus > INT_MAX) {
+		snprintf(err, err_size, "-gpu is too large");
+		return false;
+	}
+
+	// a name without '/' is a command the worker finds in its PATH, so there is no file to check
+	if (strchr(path, '/') == NULL)
+		return true;
+
+	// the client sends full paths; a relative one would depend on the folder the scheduler started in
+	if (path[0] != '/') {
+		snprintf(err, err_size, "the program path must be absolute");
+		return false;
+	}
+	struct stat st;
+	if (stat(path, &st) < 0) {
+		snprintf(err, err_size, "cannot open the program: %s", strerror(errno));
+		return false;
+	}
+	if (!S_ISREG(st.st_mode)) {
+		snprintf(err, err_size, "the program is not a regular file");
+		return false;
+	}
+	// the scheduler reads the file to send it to the worker
+	if (access(path, R_OK) < 0) {
+		snprintf(err, err_size, "the scheduler cannot read the program: %s", strerror(errno));
+		return false;
+	}
+	return true;
+}
+
+void cmd_submit(struct conn *c, struct reader *r) {
+	char path[PATH_MAX];
+
+	reader_str(r, path, sizeof(path));
+	uint32_t cores = reader_u32(r);
+	uint32_t ram_mb = reader_u32(r);
+	uint32_t time_s = reader_u32(r);
+	uint32_t prio = reader_u32(r);
+	uint32_t gpus = reader_u32(r);
+	if (r->failed) {
+		log_line("Closing connection from client '%s': submit request doesn't parse", c->user);
+		conn_close(c);
+		return;
+	}
+
+	char err[128];
+	if (!submit_valid(path, cores, ram_mb, time_s, prio, gpus, err, sizeof(err))) {
+		log_line("Rejected job from %s: %s", c->user, err);
+		send_reply_str(c, REPLY_ERROR, err);
+		return;
+	}
+
+	if (jobs_queued() >= JOB_QUEUE_MAX) {
+		log_line("Rejected job from %s: the queue is full (%d jobs)", c->user, JOB_QUEUE_MAX);
+		send_reply_str(c, REPLY_QUEUE_FULL, "The job queue is full. Try again later.");
+		return;
+	}
+
+	struct job *j = job_add();
+	if (j == NULL) {
+		log_line("Error: out of memory adding a job for %s", c->user);
+		send_reply_str(c, REPLY_ERROR, "the scheduler is out of memory");
+		return;
+	}
+	j->state = JOB_QUEUED;
+	strcpy(j->user, c->user);
+	strcpy(j->path, path);
+	j->cores = (int)cores;
+	j->ram_mb = (int)ram_mb;
+	j->time_s = (int)time_s;
+	j->prio = (int)prio;
+	j->gpus = (int)gpus;
+	log_line("Job %d SUBMITTED by %s", j->id, j->user);
+	// todo (4B): run a scheduling pass
+
+	char id[16];
+	snprintf(id, sizeof(id), "%d", j->id);
+	send_reply_str(c, REPLY_OK, id);
+}
+
+// any user may ask about any job; status shows whose it is
+void cmd_status(struct conn *c, struct reader *r) {
+	uint32_t id = reader_u32(r);
+	if (r->failed) {
+		log_line("Closing connection from client '%s': status request doesn't parse", c->user);
+		conn_close(c);
+		return;
+	}
+
+	struct job *j = NULL;
+	if (id <= INT_MAX)
+		j = job_find((int)id);
+	if (j == NULL) {
+		char err[64];
+		snprintf(err, sizeof(err), "no job with ID %u", id);
+		send_reply_str(c, REPLY_ERROR, err);
+		return;
+	}
+
+	struct buf text;
+	buf_init(&text);
+	text_add(&text, "[Job %d] Status: %s\n", j->id, job_state_name(j->state));
+	text_add(&text, "[Job %d] User: %s\n", j->id, j->user);
+	// todo (4B): the worker's ID once jobs are assigned
+	text_add(&text, "[Job %d] Assigned to: None", j->id);
+	send_reply(c, REPLY_OK, &text);
+	buf_free(&text);
+}
+
 // DEAD workers are listed too, so you can see which ones died
 void cmd_nodes(struct conn *c) {
 	struct buf text;

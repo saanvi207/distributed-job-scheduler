@@ -6,7 +6,7 @@
   - Not done: testing across machines on Linux and macOS
 - [x] 3: Client login
 - [ ] 3: Client commands, submit flags and events
-  - Not done: `submit` and its flags, `status`, `cancel`, `logs`, events; `nodes` shows free = total and 0 jobs until jobs take up resources
+  - Not done: `cancel`, `logs`, events; `status` shows no worker and `nodes` shows free = total and 0 jobs until jobs are scheduled
 - [ ] 4A: Concurrency model
 - [ ] 4B: Scheduling algorithms
 - [ ] 4C: Heartbeats and fault tolerance

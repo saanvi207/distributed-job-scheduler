@@ -61,6 +61,10 @@ void handle_message(struct conn *c, uint32_t type, struct reader *r) {
 	if (c->kind == CONN_CLIENT) {
 		if (type == MSG_NODES)
 			cmd_nodes(c);
+		else if (type == MSG_SUBMIT)
+			cmd_submit(c, r);
+		else if (type == MSG_STATUS)
+			cmd_status(c, r);
 		else
 			log_line("Ignoring unexpected message type %u from client '%s'", type, c->user);
 		return;

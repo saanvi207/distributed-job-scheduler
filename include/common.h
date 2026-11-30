@@ -35,6 +35,9 @@
 #define FIRST_WORKER_ID  1001                 // like the spec's examples; IDs are never reused
 #define SEND_QUEUE_MAX   (4u * 1024u * 1024u) // a peer with more than this unsent gets disconnected
 #define USERNAME_MAX_LEN 31
+#define JOB_QUEUE_MAX    1024 // QUEUED jobs; a submit past this gets QUEUE_FULL
+#define PRIO_HIGHEST     1
+#define PRIO_LOWEST      3
 #define MSG_HEADER_SIZE  8               // u32 type + u32 length
 #define MSG_MAX_PAYLOAD  (1024u * 1024u) // bigger data, like binaries, goes in chunks
 
