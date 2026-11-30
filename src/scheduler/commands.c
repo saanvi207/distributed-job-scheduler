@@ -134,8 +134,10 @@ void cmd_submit(struct conn *c, struct reader *r) {
 	j->time_s = (int)time_s;
 	j->prio = (int)prio;
 	j->gpus = (int)gpus;
+	j->eff_prio = j->prio;
+	j->queued_ms = now_ms();
 	log_line("Job %d SUBMITTED by %s", j->id, j->user);
-	// todo (4B): run a scheduling pass
+	schedule_soon();
 
 	char id[16];
 	snprintf(id, sizeof(id), "%d", j->id);
@@ -165,8 +167,10 @@ void cmd_status(struct conn *c, struct reader *r) {
 	buf_init(&text);
 	text_add(&text, "[Job %d] Status: %s\n", j->id, job_state_name(j->state));
 	text_add(&text, "[Job %d] User: %s\n", j->id, j->user);
-	// todo (4B): the worker's ID once jobs are assigned
-	text_add(&text, "[Job %d] Assigned to: None", j->id);
+	if (j->worker_id == 0)
+		text_add(&text, "[Job %d] Assigned to: None", j->id);
+	else
+		text_add(&text, "[Job %d] Assigned to: Worker %d", j->id, j->worker_id);
 	send_reply(c, REPLY_OK, &text);
 	buf_free(&text);
 }
@@ -191,14 +195,13 @@ void cmd_nodes(struct conn *c) {
 			break;
 		last_id = w->id;
 
-		// todo (4B): free counts and running jobs once jobs take up resources
 		char cores[32];
 		char ram[32];
 		char gpus[32];
-		snprintf(cores, sizeof(cores), "%d / %d", w->cores, w->cores);
-		snprintf(ram, sizeof(ram), "%d / %d", w->ram_mb, w->ram_mb);
-		snprintf(gpus, sizeof(gpus), "%d / %d", w->gpus, w->gpus);
-		text_add(&text, "%-6d%-11s%-20s%-18s%-18s%d\n", w->id, worker_state_name(w->state), cores, ram, gpus, 0);
+		snprintf(cores, sizeof(cores), "%d / %d", w->free_cores, w->cores);
+		snprintf(ram, sizeof(ram), "%d / %d", w->free_ram_mb, w->ram_mb);
+		snprintf(gpus, sizeof(gpus), "%d / %d", w->free_gpus, w->gpus);
+		text_add(&text, "%-6d%-11s%-20s%-18s%-18s%d\n", w->id, worker_state_name(w->state), cores, ram, gpus, w->running_jobs);
 	}
 	if (last_id == 0)
 		text_add(&text, "(no workers)\n");

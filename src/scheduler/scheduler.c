@@ -49,7 +49,7 @@ int main(int argc, char *argv[]) {
 			}
 		}
 
-		if (poll(pfds, (nfds_t)n, -1) < 0) {
+		if (poll(pfds, (nfds_t)n, schedule_timeout_ms()) < 0) {
 			if (errno == EINTR)
 				continue;
 			log_line("Error: poll failed: %s", strerror(errno));
@@ -68,6 +68,8 @@ int main(int argc, char *argv[]) {
 			if (c->used && (pfds[k].revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL)))
 				conn_read(c);
 		}
+
+		schedule_run_if_due(cfg.algorithm);
 	}
 
 	close(disc_fd);

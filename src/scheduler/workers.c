@@ -31,6 +31,9 @@ struct worker *worker_add(struct conn *c, int cores, int ram_mb, int gpus) {
 	w->cores = cores;
 	w->ram_mb = ram_mb;
 	w->gpus = gpus;
+	w->free_cores = cores;
+	w->free_ram_mb = ram_mb;
+	w->free_gpus = gpus;
 	w->conn = c;
 	return w;
 }

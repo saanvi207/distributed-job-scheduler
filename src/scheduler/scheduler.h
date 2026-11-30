@@ -12,6 +12,7 @@
 #include "handle.h"
 #include "jobs.h"
 #include "responder.h"
+#include "schedule.h"
 #include "server.h"
 #include "workers.h"
 

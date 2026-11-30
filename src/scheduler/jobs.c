@@ -31,6 +31,10 @@ struct job *job_find(int id) {
 	return &jobs[id - 1];
 }
 
+int jobs_total(void) {
+	return job_count;
+}
+
 int jobs_queued(void) {
 	int n = 0;
 

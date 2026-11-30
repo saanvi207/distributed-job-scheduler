@@ -38,6 +38,8 @@
 #define JOB_QUEUE_MAX    1024 // QUEUED jobs; a submit past this gets QUEUE_FULL
 #define PRIO_HIGHEST     1
 #define PRIO_LOWEST      3
+#define TICK_MS          1000 // the scheduler runs a scheduling pass at least this often
+#define AGING_SECONDS    10   // each this many seconds in the queue improves a job's priority by 1 (PRIORITY)
 #define MSG_HEADER_SIZE  8               // u32 type + u32 length
 #define MSG_MAX_PAYLOAD  (1024u * 1024u) // bigger data, like binaries, goes in chunks
 

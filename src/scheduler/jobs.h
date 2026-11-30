@@ -11,10 +11,14 @@ struct job {
 	int time_s;
 	int prio;
 	int gpus;
+	int eff_prio;   // prio after aging (PRIORITY only)
+	long queued_ms; // when it entered the queue, for aging
+	int worker_id;  // 0 until it runs
 };
 
 struct job *job_add(void);
 struct job *job_find(int id);
+int jobs_total(void);
 int jobs_queued(void);
 const char *job_state_name(enum job_state state);
 

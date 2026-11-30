@@ -6,9 +6,11 @@
   - Not done: testing across machines on Linux and macOS
 - [x] 3: Client login
 - [ ] 3: Client commands, submit flags and events
-  - Not done: `cancel`, `logs`, events; `status` shows no worker and `nodes` shows free = total and 0 jobs until jobs are scheduled
+  - Not done: `cancel`, `logs`, events
 - [ ] 4A: Concurrency model
+  - Not done: a pass when a job finishes or a heartbeat arrives (those messages don't exist yet)
 - [ ] 4B: Scheduling algorithms
+  - Not done: freeing a worker's resources when its job ends; sending the program file (jobs only reach the worker as `JOB_ASSIGN`)
 - [ ] 4C: Heartbeats and fault tolerance
 - [ ] 4D: Load-aware scheduling
 - [ ] 5A: Isolating and limiting a job

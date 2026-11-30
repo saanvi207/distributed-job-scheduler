@@ -8,6 +8,10 @@ struct worker {
 	int cores;
 	int ram_mb;
 	int gpus;
+	int free_cores;
+	int free_ram_mb;
+	int free_gpus;
+	int running_jobs;
 	struct conn *conn; // NULL once the connection is gone
 };
 

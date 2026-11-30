@@ -13,6 +13,7 @@ enum msg_type {
 	MSG_REPLY,       // scheduler -> client: u32 status (enum reply_status), str text to print; one per command
 	MSG_SUBMIT,      // client -> scheduler: str path, u32 cores, u32 ram_mb, u32 time_s, u32 prio, u32 gpus
 	MSG_STATUS,      // client -> scheduler: u32 job_id
+	MSG_JOB_ASSIGN,  // scheduler -> worker: u32 job_id, str name, str hash, u64 size, u32 cached, u32 ram_mb, u32 time_s
 };
 
 // the text of an OK reply to SUBMIT is just the new job ID, e.g. "7"

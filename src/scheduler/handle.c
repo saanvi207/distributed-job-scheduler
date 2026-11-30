@@ -36,6 +36,7 @@ static void handle_register(struct conn *c, struct reader *r) {
 	c->kind = CONN_WORKER;
 	c->worker = w;
 	log_line("Worker %d connected. Cores: %d, RAM: %dMB, GPU: %d", w->id, w->cores, w->ram_mb, w->gpus);
+	schedule_soon();
 
 	struct buf b;
 	buf_init(&b);
