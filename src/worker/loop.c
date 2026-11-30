@@ -10,12 +10,18 @@ static void show_prompt(void) {
 }
 
 // a log line must not start on the same line as a waiting prompt
-static void end_prompt_line(void) {
+void prompt_hide(void) {
 	if (prompt_shown) {
 		printf("\n");
 		fflush(stdout);
 		prompt_shown = false;
 	}
+}
+
+// after log lines: show the prompt again if commands can still be typed
+void prompt_restore(void) {
+	if (stdin_open && !prompt_shown)
+		show_prompt();
 }
 
 static void run_command(const char *line) {
@@ -33,7 +39,7 @@ static void read_commands(void) {
 	if (n <= 0) {
 		// stdin closed (e.g. started with < /dev/null): no more commands, but keep working
 		stdin_open = false;
-		end_prompt_line();
+		prompt_hide();
 		return;
 	}
 	input_len += (size_t)n;
@@ -54,7 +60,7 @@ static void read_commands(void) {
 	input_len -= start;
 
 	if (input_len == sizeof(input) - 1) {
-		end_prompt_line();
+		prompt_hide();
 		log_line("Command too long, ignored.");
 		input_len = 0;
 		show_prompt();
@@ -62,7 +68,7 @@ static void read_commands(void) {
 }
 
 // returns when the connection to the scheduler is lost
-// todo: heartbeats (4C), jobs (5)
+// todo: heartbeats (4C)
 void loop_run(int fd) {
 	if (stdin_open)
 		show_prompt();
@@ -81,10 +87,10 @@ void loop_run(int fd) {
 			n = 2;
 		}
 
-		if (poll(pfds, n, -1) < 0) {
+		if (poll(pfds, n, WORKER_TICK_MS) < 0) {
 			if (errno == EINTR)
 				continue;
-			end_prompt_line();
+			prompt_hide();
 			log_line("Error: poll failed: %s", strerror(errno));
 			break;
 		}
@@ -95,19 +101,28 @@ void loop_run(int fd) {
 			size_t len;
 
 			if (proto_recv(fd, &type, &payload, &len) < 0) {
-				end_prompt_line();
+				prompt_hide();
 				log_line("Lost connection to the scheduler.");
 				break;
 			}
-			end_prompt_line();
-			log_line("Ignoring unexpected message type %u", type);
+			prompt_hide();
+			bool ok = true;
+			if (type == MSG_JOB_ASSIGN)
+				ok = jobs_assign(fd, payload, len);
+			else
+				log_line("Ignoring unexpected message type %u", type);
 			free(payload);
-			if (stdin_open)
-				show_prompt();
+			if (!ok) {
+				log_line("Error: the scheduler sent a job that doesn't parse; reconnecting.");
+				break;
+			}
+			prompt_restore();
 		}
 
 		if (n == 2 && pfds[1].revents != 0)
 			read_commands();
+
+		jobs_reap();
 	}
 
 	close(fd);
