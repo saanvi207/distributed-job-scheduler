@@ -68,7 +68,8 @@ int main(int argc, char *argv[]) {
 		for (int k = 2; k < first_hasher; k++) {
 			struct conn *c = owner[k];
 
-			if (pfds[k].revents & POLLOUT)
+			// handling an earlier connection can close this one (e.g. its send queue overflowed)
+			if (c->used && (pfds[k].revents & POLLOUT))
 				conn_write(c);
 			if (c->used && (pfds[k].revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL)))
 				conn_read(c);

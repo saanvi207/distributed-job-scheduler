@@ -21,6 +21,10 @@ enum msg_type {
 	MSG_BINARY_CHUNK, // scheduler -> worker: u32 job_id, bytes the next piece of the program file (up to BINARY_CHUNK_SIZE)
 	MSG_CANCEL,       // client -> scheduler: u32 job_id
 	MSG_JOB_KILL,     // scheduler -> worker: u32 job_id, u32 reason (enum kill_reason); the worker answers with JOB_DONE
+	MSG_LOGS,         // client -> scheduler: u32 job_id, u32 follow; the REPLY's text is the output so far
+	MSG_LOGS_STOP,    // client -> scheduler: u32 job_id; stop following it (Ctrl+C)
+	MSG_LOG_DATA,     // scheduler -> client: u32 job_id, bytes new output of the job it follows
+	MSG_LOG_END,      // scheduler -> client: u32 job_id, u32 finished (1: the job ended, 0: stopped on request); one per follow
 };
 
 // why the scheduler wants a running job killed

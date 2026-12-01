@@ -32,6 +32,7 @@ struct job *job_find(int id) {
 }
 
 void job_add_output(struct job *j, const uint8_t *data, size_t len) {
+	logs_forward(j, data, len);
 	if (len >= OUTPUT_KEEP) {
 		data += len - OUTPUT_KEEP;
 		len = OUTPUT_KEEP;
@@ -55,6 +56,7 @@ void job_fail(struct job *j, const char *reason) {
 	snprintf(j->diagnosis, sizeof(j->diagnosis), "%s", reason);
 	log_line("Job %d QUEUED -> FAILED (%s)", j->id, reason);
 	conn_event(j->user, "Job %d FAILED. Reason: %s.", j->id, reason);
+	logs_job_ended(j);
 }
 
 // sends text once to each user with a job RUNNING on the worker
@@ -102,6 +104,7 @@ void jobs_rescue(int worker_id) {
 			snprintf(j->diagnosis, sizeof(j->diagnosis), "Its worker died on all %d attempts", MAX_ATTEMPTS);
 			log_line("Job %d RUNNING -> LOST -> FAILED_PERMANENT (attempt %d of %d)", j->id, j->attempts, MAX_ATTEMPTS);
 			conn_event(j->user, "Job %d FAILED_PERMANENT. Reason: %s.", j->id, j->diagnosis);
+			logs_job_ended(j);
 			continue;
 		}
 

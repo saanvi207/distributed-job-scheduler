@@ -13,6 +13,7 @@
 #include "handle.h"
 #include "hasher.h"
 #include "jobs.h"
+#include "logs.h"
 #include "responder.h"
 #include "schedule.h"
 #include "server.h"

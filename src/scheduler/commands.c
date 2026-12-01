@@ -17,7 +17,7 @@ static void text_add(struct buf *text, const char *fmt, ...) {
 	buf_put_raw(text, line, (size_t)n);
 }
 
-static void send_reply(struct conn *c, enum reply_status status, const struct buf *text) {
+void send_reply(struct conn *c, enum reply_status status, const struct buf *text) {
 	struct buf b;
 
 	buf_init(&b);
@@ -30,13 +30,33 @@ static void send_reply(struct conn *c, enum reply_status status, const struct bu
 	buf_free(&b);
 }
 
-static void send_reply_str(struct conn *c, enum reply_status status, const char *s) {
+void send_reply_str(struct conn *c, enum reply_status status, const char *s) {
 	struct buf text;
 
 	buf_init(&text);
 	buf_put_raw(&text, s, strlen(s));
 	send_reply(c, status, &text);
 	buf_free(&text);
+}
+
+// the job with this ID if it belongs to the client's user; otherwise replies with the error and returns NULL
+struct job *own_job(struct conn *c, uint32_t id) {
+	struct job *j = NULL;
+	if (id <= INT_MAX)
+		j = job_find((int)id);
+
+	char text[96];
+	if (j == NULL) {
+		snprintf(text, sizeof(text), "no job with ID %u", id);
+		send_reply_str(c, REPLY_ERROR, text);
+		return NULL;
+	}
+	if (strcmp(j->user, c->user) != 0) {
+		snprintf(text, sizeof(text), "job %d belongs to %s", j->id, j->user);
+		send_reply_str(c, REPLY_ERROR, text);
+		return NULL;
+	}
+	return j;
 }
 
 // the client checked these already, but any program can connect and send a SUBMIT
@@ -186,20 +206,10 @@ void cmd_cancel(struct conn *c, struct reader *r) {
 		return;
 	}
 
-	struct job *j = NULL;
-	if (id <= INT_MAX)
-		j = job_find((int)id);
+	struct job *j = own_job(c, id);
+	if (j == NULL)
+		return;
 	char text[96];
-	if (j == NULL) {
-		snprintf(text, sizeof(text), "no job with ID %u", id);
-		send_reply_str(c, REPLY_ERROR, text);
-		return;
-	}
-	if (strcmp(j->user, c->user) != 0) {
-		snprintf(text, sizeof(text), "job %d belongs to %s", j->id, j->user);
-		send_reply_str(c, REPLY_ERROR, text);
-		return;
-	}
 	if (j->state != JOB_QUEUED && j->state != JOB_RUNNING && j->state != JOB_WAITING) {
 		snprintf(text, sizeof(text), "job %d has already finished (%s)", j->id, job_state_name(j->state));
 		send_reply_str(c, REPLY_ERROR, text);
@@ -221,6 +231,7 @@ void cmd_cancel(struct conn *c, struct reader *r) {
 	}
 	j->state = JOB_CANCELLED;
 	conn_event(j->user, "Job %d %s -> CANCELLED (requested by %s).", j->id, was, c->user);
+	logs_job_ended(j);
 	// a cancelled QUEUED job may have been holding up the queue
 	schedule_soon();
 

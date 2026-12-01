@@ -136,6 +136,7 @@ static void handle_job_done(struct conn *c, struct reader *r) {
 		log_line("[ERROR] Job %d Failed. Diagnosis: %s.", j->id, diagnosis);
 		conn_event(j->user, "Job %d FAILED. Reason: %s.", j->id, diagnosis);
 	}
+	logs_job_ended(j);
 	schedule_soon();
 }
 
@@ -161,6 +162,10 @@ void handle_message(struct conn *c, uint32_t type, struct reader *r) {
 			cmd_status(c, r);
 		else if (type == MSG_CANCEL)
 			cmd_cancel(c, r);
+		else if (type == MSG_LOGS)
+			cmd_logs(c, r);
+		else if (type == MSG_LOGS_STOP)
+			cmd_logs_stop(c, r);
 		else
 			log_line("Ignoring unexpected message type %u from client '%s'", type, c->user);
 		return;

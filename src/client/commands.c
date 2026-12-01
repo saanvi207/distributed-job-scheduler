@@ -129,6 +129,41 @@ static bool send_job_id(int fd, uint32_t type, char *words[], int n) {
 	return true;
 }
 
+static int logs_job = 0;         // the job of the last `logs` command
+static bool logs_follow = false; // and whether it had -f
+
+// logs <job_id> [-f]; returns true if it sent the request
+static bool send_logs(int fd, char *words[], int n) {
+	int id;
+
+	bool follow = n == 3 && strcmp(words[2], "-f") == 0;
+	if (n != 2 && !follow) {
+		printf("[Client] Usage: logs <job_id> [-f]\n");
+		return false;
+	}
+	if (!parse_int(words[1], 1, INT_MAX, &id)) {
+		printf("[Client] Error: invalid job ID '%s'.\n", words[1]);
+		return false;
+	}
+	logs_job = id;
+	logs_follow = follow;
+
+	struct buf b;
+	buf_init(&b);
+	buf_put_u32(&b, (uint32_t)id);
+	buf_put_u32(&b, follow);
+	buf_send(fd, MSG_LOGS, &b);
+	buf_free(&b);
+	return true;
+}
+
+// after an OK reply to `logs`: the job to follow, or 0 if it was a plain `logs`
+int command_follow_job(void) {
+	if (logs_follow)
+		return logs_job;
+	return 0;
+}
+
 // returns true if it sent a command, which then waits for its reply; sent_type says which
 bool command_run(int fd, char *line, uint32_t *sent_type) {
 	char *words[32];
@@ -163,6 +198,10 @@ bool command_run(int fd, char *line, uint32_t *sent_type) {
 		*sent_type = MSG_CANCEL;
 		return send_job_id(fd, MSG_CANCEL, words, n);
 	}
+	if (strcmp(words[0], "logs") == 0) {
+		*sent_type = MSG_LOGS;
+		return send_logs(fd, words, n);
+	}
 
 	printf("[Client] Unknown command '%s'.\n", words[0]);
 	return false;
@@ -184,6 +223,15 @@ void command_reply(uint32_t sent_type, uint32_t status, const uint8_t *text, siz
 	}
 	if (sent_type == MSG_CANCEL) {
 		printf("[Client] %.*s\n", (int)len, (const char *)text);
+		return;
+	}
+	// the job's output, exactly as it printed it
+	if (sent_type == MSG_LOGS) {
+		if (len == 0 && !logs_follow)
+			printf("[Client] Job %d has no output yet.\n", logs_job);
+		output_print(text, len);
+		if (!logs_follow)
+			output_newline();
 		return;
 	}
 
