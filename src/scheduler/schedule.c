@@ -52,14 +52,16 @@ static bool worker_fits(const struct worker *w, const struct job *j) {
 	return w->used && w->state == WORKER_ALIVE && w->conn != NULL && w->free_cores >= j->cores && w->free_ram_mb >= j->ram_mb && w->free_gpus >= j->gpus;
 }
 
-// the spec's tiebreaks: idle over busy, then fewer running jobs; then the lower ID
-// todo (4D): lower CPU load goes before fewer running jobs; (13) a cached binary goes after idle
+// the spec's tiebreaks: idle over busy, then lower CPU load, then fewer running jobs; then the lower ID
+// todo (13): a cached binary goes after idle
 static bool better_worker(const struct worker *a, const struct worker *b) {
 	bool a_idle = a->running_jobs == 0;
 	bool b_idle = b->running_jobs == 0;
 
 	if (a_idle != b_idle)
 		return a_idle;
+	if (a->cpu_load != b->cpu_load)
+		return a->cpu_load < b->cpu_load;
 	if (a->running_jobs != b->running_jobs)
 		return a->running_jobs < b->running_jobs;
 	return a->id < b->id;
@@ -86,12 +88,17 @@ static struct worker *choose_worker(const struct job *j, struct worker **runner_
 }
 
 static void log_choice(const struct job *j, const struct worker *w, const struct worker *runner_up) {
+	// names the tiebreak that decided, in better_worker's order
 	if (runner_up == NULL)
 		log_line("Job %d -> Worker %d (the only worker with room)", j->id, w->id);
+	else if ((w->running_jobs == 0) != (runner_up->running_jobs == 0))
+		log_line("Job %d -> Worker %d (chosen over %d: idle vs busy)", j->id, w->id, runner_up->id);
+	else if (w->cpu_load != runner_up->cpu_load)
+		log_line("Job %d -> Worker %d (chosen over %d: CPU %d%% vs %d%%)", j->id, w->id, runner_up->id, w->cpu_load, runner_up->cpu_load);
 	else if (w->running_jobs != runner_up->running_jobs)
-		log_line("Job %d -> Worker %d (chosen over %d: %d vs %d running jobs)", j->id, w->id, runner_up->id, w->running_jobs, runner_up->running_jobs);
+		log_line("Job %d -> Worker %d (chosen over %d: both CPU %d%%, %d vs %d running jobs)", j->id, w->id, runner_up->id, w->cpu_load, w->running_jobs, runner_up->running_jobs);
 	else
-		log_line("Job %d -> Worker %d (chosen over %d: both run %d jobs, lower ID)", j->id, w->id, runner_up->id, w->running_jobs);
+		log_line("Job %d -> Worker %d (chosen over %d: both CPU %d%% with %d running jobs, lower ID)", j->id, w->id, runner_up->id, w->cpu_load, w->running_jobs);
 }
 
 static bool send_assign(struct worker *w, const struct job *j) {

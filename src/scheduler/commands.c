@@ -183,7 +183,7 @@ void cmd_nodes(struct conn *c) {
 
 	buf_init(&text);
 	text_add(&text, "--- Cluster Status ---\n");
-	text_add(&text, "%-6s%-11s%-20s%-18s%-18s%s\n", "ID", "Status", "Cores (Free/Total)", "RAM (Free/Total)", "GPU (Free/Total)", "Jobs");
+	text_add(&text, "%-6s%-11s%-20s%-18s%-18s%-6s%s\n", "ID", "Status", "Cores (Free/Total)", "RAM (Free/Total)", "GPU (Free/Total)", "CPU", "Jobs");
 
 	// in ID order: a reused table slot is out of order otherwise
 	int last_id = 0;
@@ -203,7 +203,11 @@ void cmd_nodes(struct conn *c) {
 		snprintf(cores, sizeof(cores), "%d / %d", w->free_cores, w->cores);
 		snprintf(ram, sizeof(ram), "%d / %d", w->free_ram_mb, w->ram_mb);
 		snprintf(gpus, sizeof(gpus), "%d / %d", w->free_gpus, w->gpus);
-		text_add(&text, "%-6d%-11s%-20s%-18s%-18s%d\n", w->id, worker_state_name(w->state), cores, ram, gpus, w->running_jobs);
+		// a DEAD worker's last load says nothing about now
+		char cpu[16] = "-";
+		if (w->state != WORKER_DEAD)
+			snprintf(cpu, sizeof(cpu), "%d%%", w->cpu_load);
+		text_add(&text, "%-6d%-11s%-20s%-18s%-18s%-6s%d\n", w->id, worker_state_name(w->state), cores, ram, gpus, cpu, w->running_jobs);
 	}
 	if (last_id == 0)
 		text_add(&text, "(no workers)\n");

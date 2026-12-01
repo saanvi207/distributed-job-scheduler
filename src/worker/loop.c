@@ -77,20 +77,22 @@ static int poll_timeout_ms(long last_heartbeat_ms) {
 	return (int)wait;
 }
 
-static bool send_heartbeat(int fd) {
+static bool send_heartbeat(int fd, int cores) {
 	struct buf b;
 
 	buf_init(&b);
+	buf_put_u32(&b, (uint32_t)hostinfo_cpu_load(cores));
 	buf_put_u32(&b, (uint32_t)jobs_count());
 	int rc = buf_send(fd, MSG_HEARTBEAT, &b);
 	buf_free(&b);
 	return rc == 0;
 }
 
-// returns when the connection to the scheduler is lost
-void loop_run(int fd) {
+// returns when the connection to the scheduler is lost; cores is what this worker offers
+void loop_run(int fd, int cores) {
 	// we just registered, so the first heartbeat is due one interval from now
 	long last_heartbeat_ms = now_ms();
+	hostinfo_cpu_start();
 
 	if (stdin_open)
 		show_prompt();
@@ -150,7 +152,7 @@ void loop_run(int fd) {
 		jobs_check(fd);
 
 		if (now_ms() - last_heartbeat_ms >= HEARTBEAT_MS) {
-			if (!send_heartbeat(fd)) {
+			if (!send_heartbeat(fd, cores)) {
 				prompt_hide();
 				log_line("Lost connection to the scheduler.");
 				break;

@@ -49,14 +49,16 @@ static void handle_register(struct conn *c, struct reader *r) {
 static void handle_heartbeat(struct conn *c, struct reader *r) {
 	struct worker *w = c->worker;
 
+	uint32_t cpu_load = reader_u32(r);
 	// the worker's count of its jobs, which the spec puts in every heartbeat; the scheduler keeps its own count
 	reader_u32(r);
-	if (r->failed) {
+	if (r->failed || cpu_load > 100) {
 		log_line("Closing connection from worker %d: heartbeat doesn't parse", w->id);
 		conn_close(c);
 		return;
 	}
 
+	w->cpu_load = (int)cpu_load;
 	w->last_heartbeat_ms = now_ms();
 	if (w->state == WORKER_SUSPECTED) {
 		w->state = WORKER_ALIVE;

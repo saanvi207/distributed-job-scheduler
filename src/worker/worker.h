@@ -6,6 +6,10 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 
+#ifdef __APPLE__
+#include <mach/mach.h>
+#endif
+
 #include "common.h"
 
 #include "config.h"

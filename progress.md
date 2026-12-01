@@ -10,7 +10,7 @@
 - [x] 4A: Concurrency model
 - [x] 4B: Scheduling algorithms
 - [x] 4C: Heartbeats and fault tolerance
-- [ ] 4D: Load-aware scheduling
+- [x] 4D: Load-aware scheduling
 - [ ] 5A: Isolating and limiting a job
   - Not done: chown to `nobody`, dropping privileges, the three rlimits, the wall-clock and macOS memory kills (the job folder is done)
 - [ ] 5B: Output capture

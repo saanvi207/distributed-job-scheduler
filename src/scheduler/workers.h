@@ -12,6 +12,7 @@ struct worker {
 	int free_ram_mb;
 	int free_gpus;
 	int running_jobs;
+	int cpu_load;           // percent of the cores it offers, from the last heartbeat; 0 before the first
 	long last_heartbeat_ms; // or when it registered, before the first heartbeat
 	struct conn *conn;      // NULL once the connection is gone
 };

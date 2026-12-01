@@ -26,7 +26,7 @@ int main(int argc, char *argv[]) {
 	}
 
 	for (;;) {
-		loop_run(fd);
+		loop_run(fd, cfg.cores);
 
 		jobs_kill_all();
 		fd = conn_reconnect(&cfg);
