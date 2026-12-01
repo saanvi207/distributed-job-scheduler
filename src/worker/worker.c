@@ -11,6 +11,8 @@ int main(int argc, char *argv[]) {
 	// no ID until the scheduler registers us
 	log_set_tag("WORKER");
 	config_clamp(&cfg);
+	if (!jobs_init_user())
+		return 1;
 
 	// a closed scheduler socket must give us EPIPE, not kill the worker
 	signal(SIGPIPE, SIG_IGN);

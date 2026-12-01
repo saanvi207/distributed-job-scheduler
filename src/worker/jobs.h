@@ -8,6 +8,8 @@ struct job {
 	int ram_mb;
 	int time_s;
 	pid_t pid;
+	long started_ms;      // when it was forked, for the wall-clock deadline
+	char kill_reason[64]; // set when the worker kills it itself; reported instead of the signal
 	int log_fd;
 	bool transferred;
 	bool receiving;
@@ -18,6 +20,7 @@ struct job {
 	char hash[HASH_HEX_LEN + 1];
 };
 
+bool jobs_init_user(void);
 bool jobs_assign(int sched_fd, const uint8_t *payload, size_t len);
 bool jobs_file(int sched_fd, const uint8_t *payload, size_t len);
 void jobs_check(int sched_fd);

@@ -12,13 +12,13 @@
 - [x] 4C: Heartbeats and fault tolerance
 - [x] 4D: Load-aware scheduling
 - [ ] 5A: Isolating and limiting a job
-  - Not done: chown to `nobody`, dropping privileges, the three rlimits, the wall-clock and macOS memory kills (the job folder is done)
+  - Not done: trying the macOS memory kill (and building the worker) on a Mac; everything else is done and tested on Linux
 - [ ] 5B: Output capture
   - Not done: checking end to end that the output reaches the scheduler (there's no `logs` command yet to see it)
 - [ ] 5C: Cancellation
 - [ ] 5D: Live resource telemetry
 - [ ] 5E: Crash diagnosis
-  - Not done: reporting the reason when the worker kills a job itself (wall-clock timeout, cancel, preempt, migrate); those kills don't exist yet
+  - Not done: reporting the reason for the worker's other kills (cancel, preempt, migrate), which don't exist yet; wall-clock timeout and macOS memory are done
 - [ ] 6: Streaming logs
 - [ ] 7: Logging
   - Not done: logging every worker and job state change and every scheduling decision

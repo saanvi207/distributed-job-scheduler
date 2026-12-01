@@ -55,8 +55,77 @@ static bool make_job_dir(int id, char *dir, size_t dir_size) {
 	return true;
 }
 
+// jobs run as nobody, which only root can switch to; without root they run as us
+static bool drop_privileges = false;
+static uid_t job_uid;
+static gid_t job_gid;
+
+// at startup, before any fork (getpwnam isn't safe in a child); false if we're root and nobody is missing
+bool jobs_init_user(void) {
+	if (geteuid() != 0) {
+		log_line("WARNING: not running as root, so jobs run as this user without privilege-dropping (no chown to nobody, no setuid). Start the worker with sudo to isolate them.");
+		return true;
+	}
+
+	struct passwd *pw = getpwnam("nobody");
+	if (pw == NULL) {
+		log_line("Error: running as root, but there is no 'nobody' user to run jobs as.");
+		return false;
+	}
+	job_uid = pw->pw_uid;
+	job_gid = pw->pw_gid;
+	drop_privileges = true;
+	log_line("Jobs will run as nobody (uid %u).", (unsigned)job_uid);
+	return true;
+}
+
+// in the child: the reason goes to the job's output.log, and 126 is the shell's "could not be started"
+static void child_fail(const char *what) {
+	fprintf(stderr, "Job setup failed: %s: %s\n", what, strerror(errno));
+	_exit(126);
+}
+
+// in the child, inside the job folder: the folder and everything in it (the program, output.log)
+// must belong to nobody, or the job can't create files there
+static bool chown_folder(void) {
+	if (chown(".", job_uid, job_gid) < 0)
+		return false;
+
+	DIR *d = opendir(".");
+	if (d == NULL)
+		return false;
+	bool ok = true;
+	for (;;) {
+		struct dirent *e = readdir(d);
+		if (e == NULL)
+			break;
+		if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0)
+			continue;
+		// lchown, so a symlink is changed itself and never followed
+		if (lchown(e->d_name, job_uid, job_gid) < 0)
+			ok = false;
+	}
+	closedir(d);
+	return ok;
+}
+
+// sets the soft limit, and the hard limit too unless keep_hard
+static bool set_limit(int resource, rlim_t value, bool keep_hard) {
+	struct rlimit rl;
+
+	if (getrlimit(resource, &rl) < 0)
+		return false;
+	rl.rlim_cur = value;
+	if (!keep_hard)
+		rl.rlim_max = value;
+	return setrlimit(resource, &rl) == 0;
+}
+
 // runs in the child after fork(); never returns
-static void run_child(const char *dir, char *name, bool transferred, int out_fd, int sched_fd) {
+static void run_child(struct job *j, const char *dir, int out_fd, int sched_fd) {
+	// its own process group, so killing the group also kills anything the job starts
+	setpgid(0, 0);
+
 	// the job must not read our terminal, and its output goes to output.log
 	int null_fd = open("/dev/null", O_RDONLY);
 	if (null_fd < 0 || dup2(null_fd, STDIN_FILENO) < 0 || dup2(out_fd, STDOUT_FILENO) < 0 || dup2(out_fd, STDERR_FILENO) < 0)
@@ -64,14 +133,29 @@ static void run_child(const char *dir, char *name, bool transferred, int out_fd,
 	close(null_fd);
 	close(out_fd);
 	close(sched_fd);
-	if (chdir(dir) < 0)
-		_exit(126); // like the shell: found, but could not be started
 
-	// todo (5A): chown the folder to nobody, drop privileges, set the rlimits
+	// the spec's five steps, in its order
+	if (chdir(dir) < 0)
+		child_fail("cannot enter the job folder");
+	if (drop_privileges) {
+		if (!chown_folder())
+			child_fail("cannot give the job folder to nobody");
+		// setgroups first, or the job keeps root's supplementary groups
+		if (setgroups(1, &job_gid) < 0 || setgid(job_gid) < 0 || setuid(job_uid) < 0)
+			child_fail("cannot switch to the nobody user");
+	}
+	// only the soft limit, which sends SIGXCPU; the worker's wall-clock kill backs it up
+	if (!set_limit(RLIMIT_CPU, (rlim_t)j->time_s, true))
+		child_fail("cannot limit CPU time");
+	if (!set_limit(RLIMIT_AS, (rlim_t)j->ram_mb * 1024 * 1024, false))
+		child_fail("cannot limit memory");
+	if (!set_limit(RLIMIT_NPROC, JOB_MAX_PROCESSES, false))
+		child_fail("cannot limit processes");
+
 	char prog[NAME_MAX + 3];
-	snprintf(prog, sizeof(prog), "%s%s", transferred ? "./" : "", name);
+	snprintf(prog, sizeof(prog), "%s%s", j->transferred ? "./" : "", j->name);
 	char *argv[2];
-	argv[0] = name;
+	argv[0] = j->name;
 	argv[1] = NULL;
 	execvp(prog, argv);
 	// still here: the program wasn't found or couldn't run; 127 is the shell's "command not found"
@@ -128,12 +212,13 @@ static bool start_job(struct job *j, int sched_fd) {
 
 	char out_path[96];
 	snprintf(out_path, sizeof(out_path), "%s/output.log", dir);
-	int out_fd = open(out_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+	// O_CLOEXEC: jobs started later must not inherit this job's files
+	int out_fd = open(out_path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
 	if (out_fd < 0) {
 		log_line("Error: cannot create %s: %s", out_path, strerror(errno));
 		return false;
 	}
-	int log_fd = open(out_path, O_RDONLY);
+	int log_fd = open(out_path, O_RDONLY | O_CLOEXEC);
 	if (log_fd < 0) {
 		log_line("Error: cannot open %s: %s", out_path, strerror(errno));
 		close(out_fd);
@@ -149,11 +234,14 @@ static bool start_job(struct job *j, int sched_fd) {
 	}
 	if (pid == 0) {
 		close(log_fd);
-		run_child(dir, j->name, j->transferred, out_fd, sched_fd);
+		run_child(j, dir, out_fd, sched_fd);
 	}
 
+	// the child does this too: whichever runs first, the group exists before we could kill it
+	setpgid(pid, pid);
 	close(out_fd);
 	j->pid = pid;
+	j->started_ms = now_ms();
 	j->log_fd = log_fd;
 	log_line("Job %d started: %s (pid %d)", j->id, j->name, (int)pid);
 	return true;
@@ -230,7 +318,7 @@ bool jobs_assign(int sched_fd, const uint8_t *payload, size_t len) {
 
 	char path[PATH_MAX];
 	snprintf(path, sizeof(path), "%s/%s", dir, name);
-	int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0755);
+	int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0755);
 	if (fd < 0) {
 		fail_job(sched_fd, j, "The worker could not save the program file");
 		return true;
@@ -328,6 +416,45 @@ static bool diagnose(const struct job *j, int status, char *out, size_t size) {
 	return false;
 }
 
+// kills the job's whole process group; the worker knows why, so that's reported instead of the signal
+static void kill_job(struct job *j, const char *reason) {
+	snprintf(j->kill_reason, sizeof(j->kill_reason), "%s", reason);
+	prompt_hide();
+	log_line("Job %d: %s, killing it.", j->id, reason);
+	kill(-j->pid, SIGKILL);
+	prompt_restore();
+}
+
+#ifdef __APPLE__
+// macOS ignores RLIMIT_AS, so the worker watches the job's resident memory itself
+static bool over_memory(const struct job *j) {
+	struct proc_taskinfo ti;
+
+	if (proc_pidinfo(j->pid, PROC_PIDTASKINFO, 0, &ti, sizeof(ti)) != (int)sizeof(ti))
+		return false;
+	return ti.pti_resident_size > (uint64_t)j->ram_mb * 1024 * 1024;
+}
+#endif
+
+static void check_limits(struct job *j) {
+	// already killed, waiting to be reaped
+	if (j->kill_reason[0] != '\0')
+		return;
+
+	char reason[64];
+	if (now_ms() - j->started_ms >= (long)j->time_s * 1000) {
+		snprintf(reason, sizeof(reason), "Wall-clock timeout exceeded (%ds limit)", j->time_s);
+		kill_job(j, reason);
+		return;
+	}
+#ifdef __APPLE__
+	if (over_memory(j)) {
+		snprintf(reason, sizeof(reason), "Memory limit exceeded (%dMB limit)", j->ram_mb);
+		kill_job(j, reason);
+	}
+#endif
+}
+
 void jobs_check(int sched_fd) {
 	for (int i = 0; i < WORKER_MAX_JOBS; i++) {
 		struct job *j = &jobs[i];
@@ -335,11 +462,16 @@ void jobs_check(int sched_fd) {
 			continue;
 
 		send_output(sched_fd, j);
+		check_limits(j);
 
 		int status;
 		pid_t r = waitpid(j->pid, &status, WNOHANG);
 		if (r == 0)
 			continue;
+		// whatever the job started and left running dies with it; while such leftovers exist,
+		// they keep the job's pid as their group ID, so that pid can't belong to anyone else yet
+		if (r == j->pid)
+			kill(-j->pid, SIGKILL);
 
 		prompt_hide();
 		char diagnosis[128];
@@ -347,6 +479,8 @@ void jobs_check(int sched_fd) {
 		if (r < 0) {
 			log_line("Error: lost track of job %d: %s", j->id, strerror(errno));
 			snprintf(diagnosis, sizeof(diagnosis), "The worker lost track of the job");
+		} else if (j->kill_reason[0] != '\0' && WIFSIGNALED(status)) {
+			snprintf(diagnosis, sizeof(diagnosis), "%s", j->kill_reason);
 		} else {
 			completed = diagnose(j, status, diagnosis, sizeof(diagnosis));
 		}
@@ -391,7 +525,7 @@ void jobs_kill_all(void) {
 			close(j->file_fd);
 		// pid is 0 while the program file is still arriving, and kill(0, ...) would hit our whole process group
 		if (j->pid > 0) {
-			kill(j->pid, SIGKILL);
+			kill(-j->pid, SIGKILL);
 			// SIGKILL can't be caught or ignored, so this doesn't wait long
 			while (waitpid(j->pid, NULL, 0) < 0 && errno == EINTR)
 				continue;
