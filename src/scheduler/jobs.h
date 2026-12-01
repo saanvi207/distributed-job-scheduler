@@ -16,6 +16,8 @@ struct job {
 	long waited_ms; // time spent QUEUED before it last started; aging goes on from there after a requeue
 	int attempts;   // times it has started running
 	int worker_id;  // 0 until it runs, and again when it is requeued
+	// cancelled while running: its cores and RAM stay booked on worker_id until the worker confirms the kill
+	bool release_pending;
 	char diagnosis[128];
 	struct buf output;
 	char hash[HASH_HEX_LEN + 1]; // the program file's SHA-256; "" until hashed, and always for a PATH command

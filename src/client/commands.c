@@ -108,12 +108,12 @@ static bool send_submit(int fd, char *words[], int n) {
 	return true;
 }
 
-// returns true if it sent the request
-static bool send_status(int fd, char *words[], int n) {
+// a command whose only argument is a job ID (status, cancel); returns true if it sent the request
+static bool send_job_id(int fd, uint32_t type, char *words[], int n) {
 	int id;
 
 	if (n != 2) {
-		printf("[Client] Usage: status <job_id>\n");
+		printf("[Client] Usage: %s <job_id>\n", words[0]);
 		return false;
 	}
 	if (!parse_int(words[1], 1, INT_MAX, &id)) {
@@ -124,7 +124,7 @@ static bool send_status(int fd, char *words[], int n) {
 	struct buf b;
 	buf_init(&b);
 	buf_put_u32(&b, (uint32_t)id);
-	buf_send(fd, MSG_STATUS, &b);
+	buf_send(fd, type, &b);
 	buf_free(&b);
 	return true;
 }
@@ -157,7 +157,11 @@ bool command_run(int fd, char *line, uint32_t *sent_type) {
 	}
 	if (strcmp(words[0], "status") == 0) {
 		*sent_type = MSG_STATUS;
-		return send_status(fd, words, n);
+		return send_job_id(fd, MSG_STATUS, words, n);
+	}
+	if (strcmp(words[0], "cancel") == 0) {
+		*sent_type = MSG_CANCEL;
+		return send_job_id(fd, MSG_CANCEL, words, n);
 	}
 
 	printf("[Client] Unknown command '%s'.\n", words[0]);
@@ -176,6 +180,10 @@ void command_reply(uint32_t sent_type, uint32_t status, const uint8_t *text, siz
 	if (sent_type == MSG_SUBMIT) {
 		printf("[Client] Job submitted.\n");
 		printf("[Client] Job ID assigned: %.*s\n", (int)len, (const char *)text);
+		return;
+	}
+	if (sent_type == MSG_CANCEL) {
+		printf("[Client] %.*s\n", (int)len, (const char *)text);
 		return;
 	}
 

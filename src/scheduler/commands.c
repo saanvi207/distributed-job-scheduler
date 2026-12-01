@@ -177,6 +177,57 @@ void cmd_status(struct conn *c, struct reader *r) {
 	buf_free(&text);
 }
 
+// only the job's owner may cancel it
+void cmd_cancel(struct conn *c, struct reader *r) {
+	uint32_t id = reader_u32(r);
+	if (r->failed) {
+		log_line("Closing connection from client '%s': cancel request doesn't parse", c->user);
+		conn_close(c);
+		return;
+	}
+
+	struct job *j = NULL;
+	if (id <= INT_MAX)
+		j = job_find((int)id);
+	char text[96];
+	if (j == NULL) {
+		snprintf(text, sizeof(text), "no job with ID %u", id);
+		send_reply_str(c, REPLY_ERROR, text);
+		return;
+	}
+	if (strcmp(j->user, c->user) != 0) {
+		snprintf(text, sizeof(text), "job %d belongs to %s", j->id, j->user);
+		send_reply_str(c, REPLY_ERROR, text);
+		return;
+	}
+	if (j->state != JOB_QUEUED && j->state != JOB_RUNNING && j->state != JOB_WAITING) {
+		snprintf(text, sizeof(text), "job %d has already finished (%s)", j->id, job_state_name(j->state));
+		send_reply_str(c, REPLY_ERROR, text);
+		return;
+	}
+
+	const char *was = job_state_name(j->state);
+	if (j->state == JOB_RUNNING) {
+		transfer_stop(j);
+		struct worker *w = worker_find(j->worker_id);
+		// the spec has it CANCELLED once the kill is sent; the worker's cores and RAM wait for its JOB_DONE
+		j->release_pending = true;
+		if (w != NULL && worker_kill_job(w, j->id, KILL_CANCEL))
+			log_line("Job %d RUNNING -> CANCELLED (kill sent, requested by %s)", j->id, c->user);
+		else
+			log_line("Job %d RUNNING -> CANCELLED (worker %d unreachable, requested by %s)", j->id, j->worker_id, c->user);
+	} else {
+		log_line("Job %d %s -> CANCELLED (requested by %s)", j->id, was, c->user);
+	}
+	j->state = JOB_CANCELLED;
+	conn_event(j->user, "Job %d %s -> CANCELLED (requested by %s).", j->id, was, c->user);
+	// a cancelled QUEUED job may have been holding up the queue
+	schedule_soon();
+
+	snprintf(text, sizeof(text), "Job %d cancelled.", j->id);
+	send_reply_str(c, REPLY_OK, text);
+}
+
 // DEAD workers are listed too, so you can see which ones died
 void cmd_nodes(struct conn *c) {
 	struct buf text;

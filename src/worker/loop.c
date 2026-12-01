@@ -136,6 +136,8 @@ void loop_run(int fd, int cores) {
 				ok = jobs_assign(fd, payload, len);
 			else if (type == MSG_BINARY_CHUNK)
 				ok = jobs_file(fd, payload, len);
+			else if (type == MSG_JOB_KILL)
+				ok = jobs_kill(fd, payload, len);
 			else
 				log_line("Ignoring unexpected message type %u", type);
 			free(payload);

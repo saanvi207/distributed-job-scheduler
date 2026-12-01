@@ -19,6 +19,13 @@ enum msg_type {
 	MSG_JOB_DONE,     // worker -> scheduler: u32 job_id, u32 completed (1) or failed (0), str diagnosis
 	MSG_EVENT,        // scheduler -> client: str text, printed as "[Event] <text>"; can arrive at any time
 	MSG_BINARY_CHUNK, // scheduler -> worker: u32 job_id, bytes the next piece of the program file (up to BINARY_CHUNK_SIZE)
+	MSG_CANCEL,       // client -> scheduler: u32 job_id
+	MSG_JOB_KILL,     // scheduler -> worker: u32 job_id, u32 reason (enum kill_reason); the worker answers with JOB_DONE
+};
+
+// why the scheduler wants a running job killed
+enum kill_reason {
+	KILL_CANCEL,
 };
 
 // the text of an OK reply to SUBMIT is just the new job ID, e.g. "7"

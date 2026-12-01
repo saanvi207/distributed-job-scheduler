@@ -102,6 +102,20 @@ void worker_release(struct worker *w, const struct job *j) {
 	w->running_jobs--;
 }
 
+// false if the worker can't be reached; it then frees everything when it goes DEAD
+bool worker_kill_job(struct worker *w, int job_id, enum kill_reason reason) {
+	if (w->conn == NULL)
+		return false;
+
+	struct buf b;
+	buf_init(&b);
+	buf_put_u32(&b, (uint32_t)job_id);
+	buf_put_u32(&b, (uint32_t)reason);
+	bool ok = !b.failed && conn_send(w->conn, MSG_JOB_KILL, b.data, b.len);
+	buf_free(&b);
+	return ok;
+}
+
 struct worker *worker_find(int id) {
 	for (int i = 0; i < MAX_WORKERS; i++) {
 		if (workers[i].used && workers[i].id == id)

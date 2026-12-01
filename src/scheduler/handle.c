@@ -105,6 +105,18 @@ static void handle_job_done(struct conn *c, struct reader *r) {
 		return;
 	}
 
+	// a job cancelled while running: this confirms the kill, and only now are its cores and RAM free
+	struct job *k = NULL;
+	if (id <= INT_MAX)
+		k = job_find((int)id);
+	if (k != NULL && k->release_pending && k->worker_id == c->worker->id) {
+		k->release_pending = false;
+		worker_release(c->worker, k);
+		log_line("Job %d: Worker %d confirmed it stopped; its resources are free again", k->id, c->worker->id);
+		schedule_soon();
+		return;
+	}
+
 	struct job *j = worker_job(c, id);
 	if (j == NULL) {
 		log_line("Ignoring a report from worker %d about job %u, which isn't running there", c->worker->id, id);
@@ -147,6 +159,8 @@ void handle_message(struct conn *c, uint32_t type, struct reader *r) {
 			cmd_submit(c, r);
 		else if (type == MSG_STATUS)
 			cmd_status(c, r);
+		else if (type == MSG_CANCEL)
+			cmd_cancel(c, r);
 		else
 			log_line("Ignoring unexpected message type %u from client '%s'", type, c->user);
 		return;

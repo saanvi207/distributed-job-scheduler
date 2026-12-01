@@ -26,6 +26,7 @@ bool jobs_file(int sched_fd, const uint8_t *payload, size_t len);
 void jobs_check(int sched_fd);
 void jobs_reap(void);
 void jobs_kill_all(void);
+bool jobs_kill(int sched_fd, const uint8_t *payload, size_t len);
 int jobs_count(void);
 
 #endif

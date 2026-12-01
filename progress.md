@@ -6,7 +6,7 @@
   - Not done: testing across machines on Linux and macOS
 - [x] 3: Client login
 - [ ] 3: Client commands, submit flags and events
-  - Not done: `cancel` (and its event), `logs`
+  - Not done: `logs`
 - [x] 4A: Concurrency model
 - [x] 4B: Scheduling algorithms
 - [x] 4C: Heartbeats and fault tolerance
@@ -15,10 +15,10 @@
   - Not done: trying the macOS memory kill (and building the worker) on a Mac; everything else is done and tested on Linux
 - [ ] 5B: Output capture
   - Not done: checking end to end that the output reaches the scheduler (there's no `logs` command yet to see it)
-- [ ] 5C: Cancellation
+- [x] 5C: Cancellation
 - [ ] 5D: Live resource telemetry
 - [ ] 5E: Crash diagnosis
-  - Not done: reporting the reason for the worker's other kills (cancel, preempt, migrate), which don't exist yet; wall-clock timeout and macOS memory are done
+  - Not done: reporting the reason for the worker's other kills (preempt, migrate), which don't exist yet; wall-clock timeout, macOS memory and cancel are done
 - [ ] 6: Streaming logs
 - [ ] 7: Logging
   - Not done: logging every worker and job state change and every scheduling decision

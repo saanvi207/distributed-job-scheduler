@@ -26,6 +26,7 @@ void workers_check_heartbeats(void);
 struct worker *worker_find(int id);
 void worker_take(struct worker *w, const struct job *j);
 void worker_release(struct worker *w, const struct job *j);
+bool worker_kill_job(struct worker *w, int job_id, enum kill_reason reason);
 const char *worker_state_name(enum worker_state state);
 
 #endif

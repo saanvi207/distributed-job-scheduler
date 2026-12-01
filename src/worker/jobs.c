@@ -514,29 +514,58 @@ int jobs_count(void) {
 	return n;
 }
 
+// kills and reaps the job (or drops its half-received program), deletes its folder and forgets it
+static void stop_job(struct job *j) {
+	if (j->receiving)
+		close(j->file_fd);
+	// pid is 0 while the program file is still arriving, and kill(0, ...) would hit our whole process group
+	if (j->pid > 0) {
+		kill(-j->pid, SIGKILL);
+		// SIGKILL can't be caught or ignored, so this doesn't wait long
+		while (waitpid(j->pid, NULL, 0) < 0 && errno == EINTR)
+			continue;
+		close(j->log_fd);
+	}
+
+	char dir[64];
+	snprintf(dir, sizeof(dir), "/tmp/osn_job_%d", j->id);
+	if (!remove_tree(dir))
+		log_line("Error: cannot remove %s: %s", dir, strerror(errno));
+	j->used = false;
+}
+
 // the connection to the scheduler is gone; once we count as DEAD, it runs these jobs again elsewhere
 void jobs_kill_all(void) {
 	for (int i = 0; i < WORKER_MAX_JOBS; i++) {
-		struct job *j = &jobs[i];
-		if (!j->used)
-			continue;
-
-		if (j->receiving)
-			close(j->file_fd);
-		// pid is 0 while the program file is still arriving, and kill(0, ...) would hit our whole process group
-		if (j->pid > 0) {
-			kill(-j->pid, SIGKILL);
-			// SIGKILL can't be caught or ignored, so this doesn't wait long
-			while (waitpid(j->pid, NULL, 0) < 0 && errno == EINTR)
-				continue;
-			close(j->log_fd);
+		if (jobs[i].used) {
+			stop_job(&jobs[i]);
+			log_line("Job %d stopped: lost the connection to the scheduler", jobs[i].id);
 		}
-		log_line("Job %d stopped: lost the connection to the scheduler", j->id);
-
-		char dir[64];
-		snprintf(dir, sizeof(dir), "/tmp/osn_job_%d", j->id);
-		if (!remove_tree(dir))
-			log_line("Error: cannot remove %s: %s", dir, strerror(errno));
-		j->used = false;
 	}
+}
+
+// JOB_KILL: the scheduler wants a job stopped; returns false if the payload doesn't parse
+bool jobs_kill(int sched_fd, const uint8_t *payload, size_t len) {
+	struct reader r;
+
+	reader_init(&r, payload, len);
+	uint32_t id = reader_u32(&r);
+	uint32_t reason = reader_u32(&r);
+	if (r.failed || reason != KILL_CANCEL)
+		return false;
+
+	struct job *j = NULL;
+	for (int i = 0; i < WORKER_MAX_JOBS; i++) {
+		if (jobs[i].used && (uint32_t)jobs[i].id == id)
+			j = &jobs[i];
+	}
+	// it already ended, and the JOB_DONE we sent tells the scheduler as much
+	if (j == NULL)
+		return true;
+
+	stop_job(j);
+	log_line("Job %u cancelled: killed and cleaned up.", id);
+	// confirms the kill, so the scheduler frees its cores and RAM
+	send_done(sched_fd, (int)id, false, "Cancelled");
+	return true;
 }
