@@ -46,6 +46,18 @@ static void handle_register(struct conn *c, struct reader *r) {
 	buf_free(&b);
 }
 
+static void handle_heartbeat(struct conn *c) {
+	struct worker *w = c->worker;
+
+	w->last_heartbeat_ms = now_ms();
+	if (w->state == WORKER_SUSPECTED) {
+		w->state = WORKER_ALIVE;
+		log_line("Worker %d -> ALIVE (heartbeat arrived)", w->id);
+		// todo (events): tell the owners of its jobs
+	}
+	schedule_soon();
+}
+
 void handle_message(struct conn *c, uint32_t type, struct reader *r) {
 	if (c->kind == CONN_NEW) {
 		if (type == MSG_HELLO) {
@@ -71,5 +83,8 @@ void handle_message(struct conn *c, uint32_t type, struct reader *r) {
 		return;
 	}
 
-	log_line("Ignoring unexpected message type %u from worker %d", type, c->worker->id);
+	if (type == MSG_HEARTBEAT)
+		handle_heartbeat(c);
+	else
+		log_line("Ignoring unexpected message type %u from worker %d", type, c->worker->id);
 }

@@ -173,3 +173,20 @@ void jobs_reap(void) {
 		prompt_restore();
 	}
 }
+
+// the connection to the scheduler is gone; once we count as DEAD, it runs these jobs again elsewhere
+void jobs_kill_all(void) {
+	for (int i = 0; i < WORKER_MAX_JOBS; i++) {
+		struct job *j = &jobs[i];
+		if (!j->used)
+			continue;
+
+		kill(j->pid, SIGKILL);
+		// SIGKILL can't be caught or ignored, so this doesn't wait long
+		while (waitpid(j->pid, NULL, 0) < 0 && errno == EINTR)
+			continue;
+		log_line("Job %d killed: lost the connection to the scheduler", j->id);
+		// todo (5B): delete the job folder
+		j->used = false;
+	}
+}

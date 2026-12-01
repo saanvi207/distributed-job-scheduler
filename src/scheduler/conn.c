@@ -138,7 +138,7 @@ void conn_close(struct conn *c) {
 	if (c->kind == CONN_CLIENT)
 		log_line("Client '%s' disconnected", c->user);
 	if (c->kind == CONN_WORKER) {
-		// todo (4C): SUSPECTED, then DEAD, on the heartbeat timeline
+		// no new jobs go to it now; it turns SUSPECTED, then DEAD, as its heartbeats are missed
 		log_line("Worker %d disconnected", c->worker->id);
 		c->worker->conn = NULL;
 	}

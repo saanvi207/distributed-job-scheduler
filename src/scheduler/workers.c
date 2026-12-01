@@ -34,8 +34,54 @@ struct worker *worker_add(struct conn *c, int cores, int ram_mb, int gpus) {
 	w->free_cores = cores;
 	w->free_ram_mb = ram_mb;
 	w->free_gpus = gpus;
+	w->last_heartbeat_ms = now_ms();
 	w->conn = c;
 	return w;
+}
+
+// one counts as missed once HEARTBEAT_GRACE_MS have passed after it was due
+static int missed_heartbeats(const struct worker *w, long now) {
+	long late = now - w->last_heartbeat_ms - HEARTBEAT_GRACE_MS;
+	if (late < 0)
+		return 0;
+	return (int)(late / HEARTBEAT_MS);
+}
+
+static void worker_dead(struct worker *w, int missed) {
+	log_line("Worker %d -> DEAD (%d missed heartbeats)", w->id, missed);
+	w->state = WORKER_DEAD;
+	// todo (events): warn the owners of its jobs
+
+	// if it was only frozen, it finds the connection closed when it wakes and kills its jobs, so none runs twice
+	if (w->conn != NULL)
+		conn_close(w->conn);
+
+	jobs_rescue(w->id);
+	w->free_cores = w->cores;
+	w->free_ram_mb = w->ram_mb;
+	w->free_gpus = w->gpus;
+	w->running_jobs = 0;
+	schedule_soon();
+}
+
+// ALIVE -> SUSPECTED after one missed heartbeat, -> DEAD after DEAD_AFTER_MISSES; a heartbeat makes it ALIVE again
+void workers_check_heartbeats(void) {
+	long now = now_ms();
+
+	for (int i = 0; i < MAX_WORKERS; i++) {
+		struct worker *w = &workers[i];
+		if (!w->used || (w->state != WORKER_ALIVE && w->state != WORKER_SUSPECTED))
+			continue;
+
+		int missed = missed_heartbeats(w, now);
+		if (missed >= DEAD_AFTER_MISSES) {
+			worker_dead(w, missed);
+		} else if (missed > 0 && w->state == WORKER_ALIVE) {
+			w->state = WORKER_SUSPECTED;
+			log_line("Worker %d -> SUSPECTED (missed heartbeat)", w->id);
+			// todo (events): warn the owners of its jobs
+		}
+	}
 }
 
 const char *worker_state_name(enum worker_state state) {

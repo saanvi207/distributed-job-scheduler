@@ -45,6 +45,30 @@ int jobs_queued(void) {
 	return n;
 }
 
+// a worker went DEAD: each job it was running is LOST, then QUEUED again, or FAILED_PERMANENT after its last attempt
+void jobs_rescue(int worker_id) {
+	for (int i = 0; i < job_count; i++) {
+		struct job *j = &jobs[i];
+		if (j->state != JOB_RUNNING || j->worker_id != worker_id)
+			continue;
+
+		if (j->attempts >= MAX_ATTEMPTS) {
+			j->state = JOB_FAILED_PERMANENT;
+			log_line("Job %d RUNNING -> LOST -> FAILED_PERMANENT (attempt %d of %d)", j->id, j->attempts, MAX_ATTEMPTS);
+			// todo (events): tell the owner
+			continue;
+		}
+
+		// it keeps its place (job ID order) and the aging it had reached; time spent running isn't waiting.
+		// it goes back even when the queue is full: the spec never drops a job the scheduler requeues itself
+		j->state = JOB_QUEUED;
+		j->worker_id = 0;
+		j->queued_ms = now_ms() - j->waited_ms;
+		log_line("Job %d RUNNING -> LOST -> QUEUED (attempt %d of %d)", j->id, j->attempts, MAX_ATTEMPTS);
+		// todo (events): tell the owner
+	}
+}
+
 const char *job_state_name(enum job_state state) {
 	switch (state) {
 	case JOB_WAITING:

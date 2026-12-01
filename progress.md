@@ -6,12 +6,12 @@
   - Not done: testing across machines on Linux and macOS
 - [x] 3: Client login
 - [ ] 3: Client commands, submit flags and events
-  - Not done: `cancel`, `logs`, events
+  - Not done: `cancel`, `logs`, events (including 4C's: worker SUSPECTED/DEAD/ALIVE, job requeued, FAILED_PERMANENT; `// todo (events)` marks each spot)
 - [ ] 4A: Concurrency model
-  - Not done: a pass when a job finishes or a heartbeat arrives (those messages don't exist yet)
+  - Not done: a pass when a job finishes (that message doesn't exist yet)
 - [ ] 4B: Scheduling algorithms
   - Not done: freeing a worker's resources when its job ends; sending the program file (jobs only reach the worker as `JOB_ASSIGN`)
-- [ ] 4C: Heartbeats and fault tolerance
+- [x] 4C: Heartbeats and fault tolerance (its `[Event]` lines come with section 3's events)
 - [ ] 4D: Load-aware scheduling
 - [ ] 5A: Isolating and limiting a job
   - Not done: chown to `nobody`, dropping privileges, the three rlimits, the wall-clock and macOS memory kills (the job folder is done)

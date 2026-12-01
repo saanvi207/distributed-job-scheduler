@@ -67,9 +67,21 @@ static void read_commands(void) {
 	}
 }
 
+// wake up for the job checks, or for the next heartbeat if that comes first
+static int poll_timeout_ms(long last_heartbeat_ms) {
+	long wait = last_heartbeat_ms + HEARTBEAT_MS - now_ms();
+	if (wait < 0)
+		return 0;
+	if (wait > WORKER_TICK_MS)
+		return WORKER_TICK_MS;
+	return (int)wait;
+}
+
 // returns when the connection to the scheduler is lost
-// todo: heartbeats (4C)
 void loop_run(int fd) {
+	// we just registered, so the first heartbeat is due one interval from now
+	long last_heartbeat_ms = now_ms();
+
 	if (stdin_open)
 		show_prompt();
 
@@ -87,7 +99,7 @@ void loop_run(int fd) {
 			n = 2;
 		}
 
-		if (poll(pfds, n, WORKER_TICK_MS) < 0) {
+		if (poll(pfds, n, poll_timeout_ms(last_heartbeat_ms)) < 0) {
 			if (errno == EINTR)
 				continue;
 			prompt_hide();
@@ -123,6 +135,15 @@ void loop_run(int fd) {
 			read_commands();
 
 		jobs_reap();
+
+		if (now_ms() - last_heartbeat_ms >= HEARTBEAT_MS) {
+			if (proto_send(fd, MSG_HEARTBEAT, NULL, 0) < 0) {
+				prompt_hide();
+				log_line("Lost connection to the scheduler.");
+				break;
+			}
+			last_heartbeat_ms = now_ms();
+		}
 	}
 
 	close(fd);

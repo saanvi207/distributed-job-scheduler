@@ -131,7 +131,9 @@ static void start_job(struct job *j, struct worker *w, const struct worker *runn
 	w->running_jobs++;
 	j->state = JOB_RUNNING;
 	j->worker_id = w->id;
-	log_line("Job %d QUEUED -> RUNNING on Worker %d", j->id, w->id);
+	j->attempts++;
+	j->waited_ms = now_ms() - j->queued_ms;
+	log_line("Job %d QUEUED -> RUNNING on Worker %d (attempt %d)", j->id, w->id, j->attempts);
 	// todo (events): tell the owner
 }
 

@@ -12,5 +12,6 @@ struct job {
 
 bool jobs_assign(int sched_fd, const uint8_t *payload, size_t len);
 void jobs_reap(void);
+void jobs_kill_all(void);
 
 #endif

@@ -28,7 +28,7 @@ int main(int argc, char *argv[]) {
 	for (;;) {
 		loop_run(fd);
 
-		// todo (5): kill running jobs before registering again
+		jobs_kill_all();
 		fd = conn_reconnect(&cfg);
 		if (fd < 0) {
 			log_line("Error: could not reach the scheduler after %d retries, giving up.", RECONNECT_RETRIES);
