@@ -13,9 +13,15 @@ struct job {
 	int gpus;
 	int eff_prio;   // prio after aging (PRIORITY only)
 	long queued_ms; // when it entered the queue, for aging
-	int worker_id;  // 0 until it runs
+	long waited_ms; // time spent QUEUED before it last started; aging goes on from there after a requeue
+	int attempts;   // times it has started running
+	int worker_id;  // 0 until it runs, and again when it is requeued
 	char diagnosis[128];
 	struct buf output;
+	char hash[HASH_HEX_LEN + 1]; // the program file's SHA-256; "" until hashed, and always for a PATH command
+	uint64_t size;               // the file's size when it was hashed
+	time_t mtime;                // its modification time then; a change means hashing it again
+	bool hashing;                // a hasher process is working on it
 	bool sending;
 	int file_fd;
 	uint64_t file_left;
@@ -24,8 +30,11 @@ struct job {
 struct job *job_add(void);
 struct job *job_find(int id);
 void job_add_output(struct job *j, const uint8_t *data, size_t len);
+void job_fail(struct job *j, const char *reason);
+void jobs_tell_owners(int worker_id, const char *text);
 int jobs_total(void);
 int jobs_queued(void);
+void jobs_rescue(int worker_id);
 const char *job_state_name(enum job_state state);
 
 #endif

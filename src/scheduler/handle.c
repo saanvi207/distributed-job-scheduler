@@ -46,6 +46,28 @@ static void handle_register(struct conn *c, struct reader *r) {
 	buf_free(&b);
 }
 
+static void handle_heartbeat(struct conn *c, struct reader *r) {
+	struct worker *w = c->worker;
+
+	// the worker's count of its jobs, which the spec puts in every heartbeat; the scheduler keeps its own count
+	reader_u32(r);
+	if (r->failed) {
+		log_line("Closing connection from worker %d: heartbeat doesn't parse", w->id);
+		conn_close(c);
+		return;
+	}
+
+	w->last_heartbeat_ms = now_ms();
+	if (w->state == WORKER_SUSPECTED) {
+		w->state = WORKER_ALIVE;
+		log_line("Worker %d -> ALIVE (heartbeat arrived)", w->id);
+		char text[64];
+		snprintf(text, sizeof(text), "Worker %d is ALIVE again.", w->id);
+		jobs_tell_owners(w->id, text);
+	}
+	schedule_soon();
+}
+
 static struct job *worker_job(struct conn *c, uint32_t id) {
 	if (id > INT_MAX)
 		return NULL;
@@ -60,7 +82,8 @@ static void handle_job_output(struct conn *c, struct reader *r) {
 	const uint8_t *data;
 	size_t len = reader_bytes(r, &data);
 	if (r->failed) {
-		log_line("Ignoring output from worker %d that doesn't parse", c->worker->id);
+		log_line("Closing connection from worker %d: job output doesn't parse", c->worker->id);
+		conn_close(c);
 		return;
 	}
 
@@ -75,7 +98,8 @@ static void handle_job_done(struct conn *c, struct reader *r) {
 	char diagnosis[128];
 	reader_str(r, diagnosis, sizeof(diagnosis));
 	if (r->failed) {
-		log_line("Ignoring a job report from worker %d that doesn't parse", c->worker->id);
+		log_line("Closing connection from worker %d: job report doesn't parse", c->worker->id);
+		conn_close(c);
 		return;
 	}
 
@@ -126,7 +150,9 @@ void handle_message(struct conn *c, uint32_t type, struct reader *r) {
 		return;
 	}
 
-	if (type == MSG_JOB_OUTPUT)
+	if (type == MSG_HEARTBEAT)
+		handle_heartbeat(c, r);
+	else if (type == MSG_JOB_OUTPUT)
 		handle_job_output(c, r);
 	else if (type == MSG_JOB_DONE)
 		handle_job_done(c, r);

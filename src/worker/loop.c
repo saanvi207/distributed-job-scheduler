@@ -67,9 +67,31 @@ static void read_commands(void) {
 	}
 }
 
+// wake up for the job checks, or for the next heartbeat if that comes first
+static int poll_timeout_ms(long last_heartbeat_ms) {
+	long wait = last_heartbeat_ms + HEARTBEAT_MS - now_ms();
+	if (wait < 0)
+		return 0;
+	if (wait > WORKER_TICK_MS)
+		return WORKER_TICK_MS;
+	return (int)wait;
+}
+
+static bool send_heartbeat(int fd) {
+	struct buf b;
+
+	buf_init(&b);
+	buf_put_u32(&b, (uint32_t)jobs_count());
+	int rc = buf_send(fd, MSG_HEARTBEAT, &b);
+	buf_free(&b);
+	return rc == 0;
+}
+
 // returns when the connection to the scheduler is lost
-// todo: heartbeats (4C)
 void loop_run(int fd) {
+	// we just registered, so the first heartbeat is due one interval from now
+	long last_heartbeat_ms = now_ms();
+
 	if (stdin_open)
 		show_prompt();
 
@@ -87,7 +109,7 @@ void loop_run(int fd) {
 			n = 2;
 		}
 
-		if (poll(pfds, n, WORKER_TICK_MS) < 0) {
+		if (poll(pfds, n, poll_timeout_ms(last_heartbeat_ms)) < 0) {
 			if (errno == EINTR)
 				continue;
 			prompt_hide();
@@ -105,12 +127,12 @@ void loop_run(int fd) {
 				log_line("Lost connection to the scheduler.");
 				break;
 			}
-			if (type != MSG_JOB_FILE)
+			if (type != MSG_BINARY_CHUNK)
 				prompt_hide();
 			bool ok = true;
 			if (type == MSG_JOB_ASSIGN)
 				ok = jobs_assign(fd, payload, len);
-			else if (type == MSG_JOB_FILE)
+			else if (type == MSG_BINARY_CHUNK)
 				ok = jobs_file(fd, payload, len);
 			else
 				log_line("Ignoring unexpected message type %u", type);
@@ -126,6 +148,15 @@ void loop_run(int fd) {
 			read_commands();
 
 		jobs_check(fd);
+
+		if (now_ms() - last_heartbeat_ms >= HEARTBEAT_MS) {
+			if (!send_heartbeat(fd)) {
+				prompt_hide();
+				log_line("Lost connection to the scheduler.");
+				break;
+			}
+			last_heartbeat_ms = now_ms();
+		}
 	}
 
 	close(fd);

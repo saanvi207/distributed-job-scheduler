@@ -367,3 +367,42 @@ void jobs_check(int sched_fd) {
 		prompt_restore();
 	}
 }
+
+// every job assigned to us and not finished, including one whose program file is still arriving,
+// the same jobs the scheduler counts as RUNNING here
+int jobs_count(void) {
+	int n = 0;
+
+	for (int i = 0; i < WORKER_MAX_JOBS; i++) {
+		if (jobs[i].used)
+			n++;
+	}
+	return n;
+}
+
+// the connection to the scheduler is gone; once we count as DEAD, it runs these jobs again elsewhere
+void jobs_kill_all(void) {
+	for (int i = 0; i < WORKER_MAX_JOBS; i++) {
+		struct job *j = &jobs[i];
+		if (!j->used)
+			continue;
+
+		if (j->receiving)
+			close(j->file_fd);
+		// pid is 0 while the program file is still arriving, and kill(0, ...) would hit our whole process group
+		if (j->pid > 0) {
+			kill(j->pid, SIGKILL);
+			// SIGKILL can't be caught or ignored, so this doesn't wait long
+			while (waitpid(j->pid, NULL, 0) < 0 && errno == EINTR)
+				continue;
+			close(j->log_fd);
+		}
+		log_line("Job %d stopped: lost the connection to the scheduler", j->id);
+
+		char dir[64];
+		snprintf(dir, sizeof(dir), "/tmp/osn_job_%d", j->id);
+		if (!remove_tree(dir))
+			log_line("Error: cannot remove %s: %s", dir, strerror(errno));
+		j->used = false;
+	}
+}

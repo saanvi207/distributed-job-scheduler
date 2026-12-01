@@ -3,6 +3,7 @@
 
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 
 #include "common.h"
 
@@ -10,6 +11,7 @@
 #include "config.h"
 #include "conn.h"
 #include "handle.h"
+#include "hasher.h"
 #include "jobs.h"
 #include "responder.h"
 #include "schedule.h"
