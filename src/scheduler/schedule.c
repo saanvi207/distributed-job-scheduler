@@ -147,6 +147,9 @@ static void start_job(struct job *j, struct worker *w, const struct worker *runn
 	j->worker_id = w->id;
 	j->attempts++;
 	j->waited_ms = now_ms() - j->queued_ms;
+	// a new attempt starts measuring from scratch
+	j->usage_live = false;
+	j->usage_final = false;
 	log_line("Job %d QUEUED -> RUNNING on Worker %d (attempt %d)", j->id, w->id, j->attempts);
 	if (j->attempts == 1)
 		conn_event(j->user, "Job %d RUNNING on Worker %d.", j->id, w->id);

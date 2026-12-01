@@ -46,12 +46,35 @@ static void handle_register(struct conn *c, struct reader *r) {
 	buf_free(&b);
 }
 
+// the job, if it's RUNNING on this connection's worker
+static struct job *worker_job(struct conn *c, uint32_t id) {
+	if (id > INT_MAX)
+		return NULL;
+	struct job *j = job_find((int)id);
+	if (j == NULL || j->state != JOB_RUNNING || j->worker_id != c->worker->id)
+		return NULL;
+	return j;
+}
+
 static void handle_heartbeat(struct conn *c, struct reader *r) {
 	struct worker *w = c->worker;
 
 	uint32_t cpu_load = reader_u32(r);
-	// the worker's count of its jobs, which the spec puts in every heartbeat; the scheduler keeps its own count
-	reader_u32(r);
+	// each started job's figures, which status shows (5D)
+	uint32_t count = reader_u32(r);
+	for (uint32_t i = 0; i < count && !r->failed; i++) {
+		uint32_t id = reader_u32(r);
+		uint64_t rss_kb = reader_u64(r);
+		uint64_t page_faults = reader_u64(r);
+		uint64_t cpu_ms = reader_u64(r);
+		struct job *j = worker_job(c, id);
+		if (!r->failed && j != NULL) {
+			j->usage_live = true;
+			j->rss_kb = rss_kb;
+			j->page_faults = page_faults;
+			j->cpu_ms = cpu_ms;
+		}
+	}
 	if (r->failed || cpu_load > 100) {
 		log_line("Closing connection from worker %d: heartbeat doesn't parse", w->id);
 		conn_close(c);
@@ -70,15 +93,6 @@ static void handle_heartbeat(struct conn *c, struct reader *r) {
 	schedule_soon();
 }
 
-static struct job *worker_job(struct conn *c, uint32_t id) {
-	if (id > INT_MAX)
-		return NULL;
-	struct job *j = job_find((int)id);
-	if (j == NULL || j->state != JOB_RUNNING || j->worker_id != c->worker->id)
-		return NULL;
-	return j;
-}
-
 static void handle_job_output(struct conn *c, struct reader *r) {
 	uint32_t id = reader_u32(r);
 	const uint8_t *data;
@@ -94,11 +108,24 @@ static void handle_job_output(struct conn *c, struct reader *r) {
 		job_add_output(j, data, len);
 }
 
+// a job that never started (e.g. its program arrived damaged) reports all zeros and has no figures
+static void set_final_usage(struct job *j, uint64_t peak_kb, uint64_t page_faults, uint64_t cpu_ms) {
+	if (peak_kb == 0 && page_faults == 0 && cpu_ms == 0)
+		return;
+	j->usage_final = true;
+	j->peak_kb = peak_kb;
+	j->page_faults = page_faults;
+	j->cpu_ms = cpu_ms;
+}
+
 static void handle_job_done(struct conn *c, struct reader *r) {
 	uint32_t id = reader_u32(r);
 	uint32_t completed = reader_u32(r);
 	char diagnosis[128];
 	reader_str(r, diagnosis, sizeof(diagnosis));
+	uint64_t peak_kb = reader_u64(r);
+	uint64_t page_faults = reader_u64(r);
+	uint64_t cpu_ms = reader_u64(r);
 	if (r->failed) {
 		log_line("Closing connection from worker %d: job report doesn't parse", c->worker->id);
 		conn_close(c);
@@ -111,6 +138,7 @@ static void handle_job_done(struct conn *c, struct reader *r) {
 		k = job_find((int)id);
 	if (k != NULL && k->release_pending && k->worker_id == c->worker->id) {
 		k->release_pending = false;
+		set_final_usage(k, peak_kb, page_faults, cpu_ms);
 		worker_release(c->worker, k);
 		log_line("Job %d: Worker %d confirmed it stopped; its resources are free again", k->id, c->worker->id);
 		schedule_soon();
@@ -126,6 +154,7 @@ static void handle_job_done(struct conn *c, struct reader *r) {
 	transfer_stop(j);
 	worker_release(c->worker, j);
 	strcpy(j->diagnosis, diagnosis);
+	set_final_usage(j, peak_kb, page_faults, cpu_ms);
 	if (completed) {
 		j->state = JOB_COMPLETED;
 		log_line("Job %d RUNNING -> COMPLETED on Worker %d", j->id, c->worker->id);

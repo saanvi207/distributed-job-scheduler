@@ -14,9 +14,9 @@ enum msg_type {
 	MSG_SUBMIT,       // client -> scheduler: str path, u32 cores, u32 ram_mb, u32 time_s, u32 prio, u32 gpus
 	MSG_STATUS,       // client -> scheduler: u32 job_id
 	MSG_JOB_ASSIGN,   // scheduler -> worker: u32 job_id, str name, str hash, u64 size, u32 cached, u32 ram_mb, u32 time_s
-	MSG_HEARTBEAT,    // worker -> scheduler: u32 cpu_load (0-100), u32 number of jobs it has; sent every HEARTBEAT_MS
+	MSG_HEARTBEAT,    // worker -> scheduler: u32 cpu_load (0-100), u32 started jobs, then per job u32 job_id, u64 rss_kb, u64 page_faults, u64 cpu_ms (whole process group)
 	MSG_JOB_OUTPUT,   // worker -> scheduler: u32 job_id, bytes new output from output.log
-	MSG_JOB_DONE,     // worker -> scheduler: u32 job_id, u32 completed (1) or failed (0), str diagnosis
+	MSG_JOB_DONE,     // worker -> scheduler: u32 job_id, u32 completed (1) or failed (0), str diagnosis, u64 peak_kb, u64 page_faults, u64 cpu_ms (all 0 if it never started)
 	MSG_EVENT,        // scheduler -> client: str text, printed as "[Event] <text>"; can arrive at any time
 	MSG_BINARY_CHUNK, // scheduler -> worker: u32 job_id, bytes the next piece of the program file (up to BINARY_CHUNK_SIZE)
 	MSG_CANCEL,       // client -> scheduler: u32 job_id

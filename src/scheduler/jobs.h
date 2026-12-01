@@ -19,6 +19,13 @@ struct job {
 	// cancelled while running: its cores and RAM stay booked on worker_id until the worker confirms the kill
 	bool release_pending;
 	char diagnosis[128];
+	// 5D: live figures from the heartbeats while it runs, then the final ones from JOB_DONE
+	bool usage_live;
+	bool usage_final;
+	uint64_t rss_kb;
+	uint64_t peak_kb;
+	uint64_t page_faults;
+	uint64_t cpu_ms;
 	struct buf output;
 	char hash[HASH_HEX_LEN + 1]; // the program file's SHA-256; "" until hashed, and always for a PATH command
 	uint64_t size;               // the file's size when it was hashed

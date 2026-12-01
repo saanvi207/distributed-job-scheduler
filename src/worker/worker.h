@@ -12,6 +12,7 @@
 #ifdef __APPLE__
 #include <libproc.h>
 #include <mach/mach.h>
+#include <mach/mach_time.h>
 #endif
 
 #include "common.h"
@@ -21,5 +22,6 @@
 #include "hostinfo.h"
 #include "jobs.h"
 #include "loop.h"
+#include "usage.h"
 
 #endif

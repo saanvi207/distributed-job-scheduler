@@ -162,13 +162,16 @@ static void run_child(struct job *j, const char *dir, int out_fd, int sched_fd) 
 	_exit(127);
 }
 
-static void send_done(int sched_fd, int id, bool completed, const char *diagnosis) {
+static void send_done(int sched_fd, int id, bool completed, const char *diagnosis, uint64_t peak_kb, uint64_t page_faults, uint64_t cpu_ms) {
 	struct buf b;
 
 	buf_init(&b);
 	buf_put_u32(&b, (uint32_t)id);
 	buf_put_u32(&b, completed);
 	buf_put_str(&b, diagnosis);
+	buf_put_u64(&b, peak_kb);
+	buf_put_u64(&b, page_faults);
+	buf_put_u64(&b, cpu_ms);
 	buf_send(sched_fd, MSG_JOB_DONE, &b);
 	buf_free(&b);
 }
@@ -197,7 +200,7 @@ static void send_output(int sched_fd, struct job *j) {
 static void fail_job(int sched_fd, struct job *j, const char *reason) {
 	prompt_hide();
 	log_line("Error: job %d failed before it started: %s", j->id, reason);
-	send_done(sched_fd, j->id, false, reason);
+	send_done(sched_fd, j->id, false, reason, 0, 0, 0);
 	if (j->receiving)
 		close(j->file_fd);
 	char dir[64];
@@ -294,7 +297,7 @@ bool jobs_assign(int sched_fd, const uint8_t *payload, size_t len) {
 	}
 	if (j == NULL) {
 		log_line("Error: cannot run job %u: already running %d jobs", id, WORKER_MAX_JOBS);
-		send_done(sched_fd, (int)id, false, "The worker is already running too many jobs");
+		send_done(sched_fd, (int)id, false, "The worker is already running too many jobs", 0, 0, 0);
 		return true;
 	}
 
@@ -390,8 +393,13 @@ static const char *signal_desc(int sig) {
 	case SIGPIPE:
 		return "SIGPIPE - Broken Pipe";
 	default:
-		return "unknown signal";
+		break;
 	}
+	// any other signal: the OS's own description, e.g. "Alarm clock"
+	const char *text = strsignal(sig);
+	if (text == NULL)
+		return "unknown signal";
+	return text;
 }
 
 static bool diagnose(const struct job *j, int status, char *out, size_t size) {
@@ -403,6 +411,9 @@ static bool diagnose(const struct job *j, int status, char *out, size_t size) {
 			snprintf(out, size, "Exited with code 127 (command not found)");
 		else if (code == 126)
 			snprintf(out, size, "Exited with code 126 (could not be started)");
+		// a shell exits with 128 + the signal that killed its last command
+		else if (code > 128 && code < 128 + 32)
+			snprintf(out, size, "Exited with code %d (usually: a command it ran was killed by signal %d, %s)", code, code - 128, signal_desc(code - 128));
 		else
 			snprintf(out, size, "Exited with code %d", code);
 		return code == 0;
@@ -455,6 +466,25 @@ static void check_limits(struct job *j) {
 #endif
 }
 
+// the final figures, from the rusage of the reaped job: the OS's exact count for its process and the
+// children it waited for. The heartbeats measured the whole group, so whichever is higher wins
+static void final_usage(struct job *j, const struct rusage *ru) {
+	uint64_t peak_kb = (uint64_t)ru->ru_maxrss;
+#ifdef __APPLE__
+	// ru_maxrss is in bytes on macOS and in kB on Linux
+	peak_kb /= 1024;
+#endif
+	uint64_t cpu_ms = (uint64_t)ru->ru_utime.tv_sec * 1000 + (uint64_t)ru->ru_utime.tv_usec / 1000 + (uint64_t)ru->ru_stime.tv_sec * 1000 + (uint64_t)ru->ru_stime.tv_usec / 1000;
+	uint64_t page_faults = (uint64_t)ru->ru_minflt + (uint64_t)ru->ru_majflt;
+
+	if (peak_kb > j->peak_kb)
+		j->peak_kb = peak_kb;
+	if (cpu_ms > j->cpu_ms)
+		j->cpu_ms = cpu_ms;
+	if (page_faults > j->page_faults)
+		j->page_faults = page_faults;
+}
+
 void jobs_check(int sched_fd) {
 	for (int i = 0; i < WORKER_MAX_JOBS; i++) {
 		struct job *j = &jobs[i];
@@ -465,13 +495,16 @@ void jobs_check(int sched_fd) {
 		check_limits(j);
 
 		int status;
-		pid_t r = waitpid(j->pid, &status, WNOHANG);
+		struct rusage ru;
+		pid_t r = wait4(j->pid, &status, WNOHANG, &ru);
 		if (r == 0)
 			continue;
 		// whatever the job started and left running dies with it; while such leftovers exist,
 		// they keep the job's pid as their group ID, so that pid can't belong to anyone else yet
-		if (r == j->pid)
+		if (r == j->pid) {
 			kill(-j->pid, SIGKILL);
+			final_usage(j, &ru);
+		}
 
 		prompt_hide();
 		char diagnosis[128];
@@ -486,7 +519,7 @@ void jobs_check(int sched_fd) {
 		}
 
 		send_output(sched_fd, j);
-		send_done(sched_fd, j->id, completed, diagnosis);
+		send_done(sched_fd, j->id, completed, diagnosis, j->peak_kb, j->page_faults, j->cpu_ms);
 		if (completed)
 			log_line("Job %d RUNNING -> COMPLETED", j->id);
 		else
@@ -502,16 +535,26 @@ void jobs_check(int sched_fd) {
 	}
 }
 
-// every job assigned to us and not finished, including one whose program file is still arriving,
-// the same jobs the scheduler counts as RUNNING here
-int jobs_count(void) {
-	int n = 0;
+// the heartbeat's job part: the number of started jobs, then each one's figures (a job whose
+// program file is still arriving has nothing to measure yet)
+void jobs_put_usage(struct buf *b) {
+	usage_scan(jobs, WORKER_MAX_JOBS);
 
+	uint32_t n = 0;
 	for (int i = 0; i < WORKER_MAX_JOBS; i++) {
-		if (jobs[i].used)
+		if (jobs[i].used && !jobs[i].receiving && jobs[i].pid > 0)
 			n++;
 	}
-	return n;
+	buf_put_u32(b, n);
+	for (int i = 0; i < WORKER_MAX_JOBS; i++) {
+		struct job *j = &jobs[i];
+		if (!j->used || j->receiving || j->pid <= 0)
+			continue;
+		buf_put_u32(b, (uint32_t)j->id);
+		buf_put_u64(b, j->rss_kb);
+		buf_put_u64(b, j->page_faults);
+		buf_put_u64(b, j->cpu_ms);
+	}
 }
 
 // kills and reaps the job (or drops its half-received program), deletes its folder and forgets it
@@ -521,9 +564,12 @@ static void stop_job(struct job *j) {
 	// pid is 0 while the program file is still arriving, and kill(0, ...) would hit our whole process group
 	if (j->pid > 0) {
 		kill(-j->pid, SIGKILL);
+		struct rusage ru;
+		memset(&ru, 0, sizeof(ru));
 		// SIGKILL can't be caught or ignored, so this doesn't wait long
-		while (waitpid(j->pid, NULL, 0) < 0 && errno == EINTR)
+		while (wait4(j->pid, NULL, 0, &ru) < 0 && errno == EINTR)
 			continue;
+		final_usage(j, &ru);
 		close(j->log_fd);
 	}
 
@@ -566,6 +612,6 @@ bool jobs_kill(int sched_fd, const uint8_t *payload, size_t len) {
 	stop_job(j);
 	log_line("Job %u cancelled: killed and cleaned up.", id);
 	// confirms the kill, so the scheduler frees its cores and RAM
-	send_done(sched_fd, (int)id, false, "Cancelled");
+	send_done(sched_fd, (int)id, false, "Cancelled", j->peak_kb, j->page_faults, j->cpu_ms);
 	return true;
 }

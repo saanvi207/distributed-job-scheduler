@@ -82,7 +82,7 @@ static bool send_heartbeat(int fd, int cores) {
 
 	buf_init(&b);
 	buf_put_u32(&b, (uint32_t)hostinfo_cpu_load(cores));
-	buf_put_u32(&b, (uint32_t)jobs_count());
+	jobs_put_usage(&b);
 	int rc = buf_send(fd, MSG_HEARTBEAT, &b);
 	buf_free(&b);
 	return rc == 0;

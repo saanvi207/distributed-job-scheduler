@@ -183,12 +183,27 @@ void cmd_status(struct conn *c, struct reader *r) {
 		return;
 	}
 
+	// the spec's 5D layout
 	struct buf text;
 	buf_init(&text);
-	text_add(&text, "[Job %d] Status: %s\n", j->id, job_state_name(j->state));
-	text_add(&text, "[Job %d] User: %s\n", j->id, j->user);
-	if (j->state == JOB_FAILED || j->state == JOB_FAILED_PERMANENT)
-		text_add(&text, "[Job %d] Diagnosis: %s\n", j->id, j->diagnosis);
+	text_add(&text, "Job %d [%s]\n", j->id, job_state_name(j->state));
+	text_add(&text, " - User: %s\n", j->user);
+	if (j->state == JOB_FAILED || j->state == JOB_FAILED_PERMANENT || j->state == JOB_CANCELLED)
+		text_add(&text, " - Diagnosis: %s\n", j->diagnosis);
+
+	// RAM in MB; CPU time in seconds with one decimal
+	if (j->state == JOB_RUNNING && !j->usage_live) {
+		text_add(&text, " - Current RAM: not measured yet (%dMB Limit)\n", j->ram_mb);
+	} else if (j->state == JOB_RUNNING) {
+		text_add(&text, " - Current RAM: %lluMB / %dMB Limit\n", (unsigned long long)(j->rss_kb / 1024), j->ram_mb);
+		text_add(&text, " - Page Faults: %llu\n", (unsigned long long)j->page_faults);
+		text_add(&text, " - CPU Time: %llu.%llus\n", (unsigned long long)(j->cpu_ms / 1000), (unsigned long long)(j->cpu_ms % 1000 / 100));
+	} else if (j->usage_final) {
+		text_add(&text, " - Peak RAM: %lluMB / %dMB Limit\n", (unsigned long long)(j->peak_kb / 1024), j->ram_mb);
+		text_add(&text, " - Page Faults: %llu\n", (unsigned long long)j->page_faults);
+		text_add(&text, " - CPU Time: %llu.%llus\n", (unsigned long long)(j->cpu_ms / 1000), (unsigned long long)(j->cpu_ms % 1000 / 100));
+	}
+
 	if (j->worker_id == 0)
 		text_add(&text, "[Job %d] Assigned to: None", j->id);
 	else
@@ -230,6 +245,7 @@ void cmd_cancel(struct conn *c, struct reader *r) {
 		log_line("Job %d %s -> CANCELLED (requested by %s)", j->id, was, c->user);
 	}
 	j->state = JOB_CANCELLED;
+	snprintf(j->diagnosis, sizeof(j->diagnosis), "Cancelled (requested by %s)", c->user);
 	conn_event(j->user, "Job %d %s -> CANCELLED (requested by %s).", j->id, was, c->user);
 	logs_job_ended(j);
 	// a cancelled QUEUED job may have been holding up the queue
