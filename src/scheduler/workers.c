@@ -66,13 +66,36 @@ static void worker_dead(struct worker *w, int missed) {
 	schedule_soon();
 }
 
+// a drained worker that finished its jobs leaves the cluster; any other turns SUSPECTED, then DEAD, as its heartbeats are missed
+void worker_disconnected(struct worker *w) {
+	w->conn = NULL;
+	if (w->state == WORKER_DRAINING && w->running_jobs == 0) {
+		log_line("Worker %d DRAINING -> left the cluster (drain complete)", w->id);
+		w->used = false;
+		return;
+	}
+	log_line("Worker %d disconnected", w->id);
+}
+
+// the worker's `drain` or Ctrl+C; its jobs carry on, but it gets no new ones
+void worker_drain(struct worker *w) {
+	if (w->state == WORKER_DRAINING)
+		return;
+	log_line("Worker %d %s -> DRAINING (drain started on the worker)", w->id, worker_state_name(w->state));
+	w->state = WORKER_DRAINING;
+	char text[96];
+	snprintf(text, sizeof(text), "Worker %d DRAINING: it takes no new jobs and leaves once its jobs finish.", w->id);
+	jobs_tell_owners(w->id, text);
+}
+
 // ALIVE -> SUSPECTED after one missed heartbeat, -> DEAD after DEAD_AFTER_MISSES; a heartbeat makes it ALIVE again
 void workers_check_heartbeats(void) {
 	long now = now_ms();
 
 	for (int i = 0; i < MAX_WORKERS; i++) {
 		struct worker *w = &workers[i];
-		if (!w->used || (w->state != WORKER_ALIVE && w->state != WORKER_SUSPECTED))
+		// a DRAINING worker stays DRAINING until it's DEAD
+		if (!w->used || w->state == WORKER_DEAD)
 			continue;
 
 		int missed = missed_heartbeats(w, now);

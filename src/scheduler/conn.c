@@ -160,11 +160,8 @@ void conn_event(const char *user, const char *fmt, ...) {
 void conn_close(struct conn *c) {
 	if (c->kind == CONN_CLIENT)
 		log_line("Client '%s' disconnected", c->user);
-	if (c->kind == CONN_WORKER) {
-		// no new jobs go to it now; it turns SUSPECTED, then DEAD, as its heartbeats are missed
-		log_line("Worker %d disconnected", c->worker->id);
-		c->worker->conn = NULL;
-	}
+	if (c->kind == CONN_WORKER)
+		worker_disconnected(c->worker);
 
 	close(c->fd);
 	buf_free(&c->in);

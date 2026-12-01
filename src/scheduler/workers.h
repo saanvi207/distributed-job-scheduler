@@ -22,6 +22,8 @@ extern struct worker workers[MAX_WORKERS];
 struct job;
 
 struct worker *worker_add(struct conn *c, int cores, int ram_mb, int gpus);
+void worker_disconnected(struct worker *w);
+void worker_drain(struct worker *w);
 void workers_check_heartbeats(void);
 struct worker *worker_find(int id);
 void worker_take(struct worker *w, const struct job *j);

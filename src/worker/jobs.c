@@ -557,6 +557,16 @@ void jobs_put_usage(struct buf *b) {
 	}
 }
 
+// the jobs we still have to finish, including those whose program file is still arriving
+int jobs_active(void) {
+	int n = 0;
+	for (int i = 0; i < WORKER_MAX_JOBS; i++) {
+		if (jobs[i].used)
+			n++;
+	}
+	return n;
+}
+
 // kills and reaps the job (or drops its half-received program), deletes its folder and forgets it
 static void stop_job(struct job *j) {
 	if (j->receiving)

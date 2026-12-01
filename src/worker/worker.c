@@ -28,9 +28,12 @@ int main(int argc, char *argv[]) {
 	}
 
 	for (;;) {
-		loop_run(fd, cfg.cores);
+		bool leave = loop_run(fd, cfg.cores);
 
+		// after a drain there are none left
 		jobs_kill_all();
+		if (leave)
+			return 0;
 		fd = conn_reconnect(&cfg);
 		if (fd < 0) {
 			log_line("Error: could not reach the scheduler after %d retries, giving up.", RECONNECT_RETRIES);

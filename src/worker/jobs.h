@@ -33,5 +33,6 @@ void jobs_reap(void);
 void jobs_kill_all(void);
 bool jobs_kill(int sched_fd, const uint8_t *payload, size_t len);
 void jobs_put_usage(struct buf *b);
+int jobs_active(void);
 
 #endif

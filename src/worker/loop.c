@@ -2,6 +2,10 @@
 
 static bool prompt_shown = false;
 static bool stdin_open = true;
+static volatile sig_atomic_t interrupted = 0;
+static bool draining = false;
+// the scheduler's DRAIN_OK: every job it gave us has arrived, so once they're done we may leave
+static bool drain_confirmed = false;
 
 static void show_prompt(void) {
 	printf("worker> ");
@@ -24,14 +28,33 @@ void prompt_restore(void) {
 		show_prompt();
 }
 
-static void run_command(const char *line) {
+static void on_interrupt(int sig) {
+	(void)sig;
+	interrupted = 1;
+}
+
+// `drain` and Ctrl+C; if sending fails, the next read or heartbeat finds the connection gone
+static void start_drain(int fd) {
+	prompt_hide();
+	if (draining) {
+		log_line("Already draining. Active jobs left: %d.", jobs_active());
+		return;
+	}
+	draining = true;
+	log_line("Draining initiated locally.");
+	if (jobs_active() > 0)
+		log_line("Waiting for the active jobs to finish: %d.", jobs_active());
+	proto_send(fd, MSG_DRAIN, NULL, 0);
+}
+
+static void run_command(int fd, const char *line) {
 	if (strcmp(line, "drain") == 0)
-		log_line("Draining isn't available yet."); // todo (9): drain
+		start_drain(fd);
 	else
 		log_line("Unknown command '%s'. The only command is 'drain'.", line);
 }
 
-static void read_commands(void) {
+static void read_commands(int fd) {
 	static char input[256];
 	static size_t input_len = 0;
 
@@ -52,7 +75,7 @@ static void read_commands(void) {
 		// pressing Enter already ended the prompt's line
 		prompt_shown = false;
 		if (input[start] != '\0')
-			run_command(input + start);
+			run_command(fd, input + start);
 		show_prompt();
 		start = i + 1;
 	}
@@ -88,8 +111,24 @@ static bool send_heartbeat(int fd, int cores) {
 	return rc == 0;
 }
 
-// returns when the connection to the scheduler is lost; cores is what this worker offers
-void loop_run(int fd, int cores) {
+// after our last message, wait for the scheduler to close its side: closing with its late
+// messages unread would reset the connection, and our final output could be lost
+static void close_gracefully(int fd) {
+	shutdown(fd, SHUT_WR);
+
+	struct pollfd pfd;
+	pfd.fd = fd;
+	pfd.events = POLLIN;
+	pfd.revents = 0;
+	char junk[4096];
+	while (poll(&pfd, 1, DRAIN_EXIT_WAIT_MS) > 0 && read(fd, junk, sizeof(junk)) > 0)
+		continue;
+	close(fd);
+}
+
+// returns when the connection is gone: true if the worker should exit (it was draining), false to reconnect;
+// cores is what this worker offers
+bool loop_run(int fd, int cores) {
 	// we just registered, so the first heartbeat is due one interval from now
 	long last_heartbeat_ms = now_ms();
 	hostinfo_cpu_start();
@@ -97,7 +136,22 @@ void loop_run(int fd, int cores) {
 	if (stdin_open)
 		show_prompt();
 
-	for (;;) {
+	struct sigaction sa;
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = on_interrupt;
+	sigemptyset(&sa.sa_mask);
+	// no SA_RESTART, so poll() returns EINTR; whole-message reads and writes retry on EINTR
+	sigaction(SIGINT, &sa, NULL);
+
+	bool drained = false;
+	while (!drained) {
+		// Ctrl+C is handled exactly like `drain`
+		if (interrupted) {
+			interrupted = 0;
+			start_drain(fd);
+			prompt_restore();
+		}
+
 		struct pollfd pfds[2];
 		nfds_t n = 1;
 
@@ -129,7 +183,7 @@ void loop_run(int fd, int cores) {
 				log_line("Lost connection to the scheduler.");
 				break;
 			}
-			if (type != MSG_BINARY_CHUNK)
+			if (type != MSG_BINARY_CHUNK && type != MSG_DRAIN_OK)
 				prompt_hide();
 			bool ok = true;
 			if (type == MSG_JOB_ASSIGN)
@@ -138,20 +192,30 @@ void loop_run(int fd, int cores) {
 				ok = jobs_file(fd, payload, len);
 			else if (type == MSG_JOB_KILL)
 				ok = jobs_kill(fd, payload, len);
+			else if (type == MSG_DRAIN_OK && draining)
+				drain_confirmed = true;
 			else
 				log_line("Ignoring unexpected message type %u", type);
 			free(payload);
 			if (!ok) {
-				log_line("Error: the scheduler sent a job that doesn't parse; reconnecting.");
+				log_line("Error: the scheduler sent a job that doesn't parse; dropping the connection.");
 				break;
 			}
 			prompt_restore();
 		}
 
 		if (n == 2 && pfds[1].revents != 0)
-			read_commands();
+			read_commands(fd);
 
 		jobs_check(fd);
+
+		// jobs_check sent each finished job's last output and JOB_DONE
+		if (drain_confirmed && jobs_active() == 0) {
+			prompt_hide();
+			log_line("Drain complete (0 active jobs). Exiting gracefully.");
+			drained = true;
+			continue;
+		}
 
 		if (now_ms() - last_heartbeat_ms >= HEARTBEAT_MS) {
 			if (!send_heartbeat(fd, cores)) {
@@ -163,5 +227,15 @@ void loop_run(int fd, int cores) {
 		}
 	}
 
+	// while reconnecting there are no jobs to finish, so Ctrl+C quits at once again
+	signal(SIGINT, SIG_DFL);
+	if (drained) {
+		close_gracefully(fd);
+		return true;
+	}
 	close(fd);
+	// the scheduler runs our jobs again elsewhere once we count as DEAD, so there's nothing left to drain
+	if (draining)
+		log_line("Lost the connection while draining: stopping the jobs and exiting.");
+	return draining;
 }

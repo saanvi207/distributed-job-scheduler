@@ -169,6 +169,12 @@ static void handle_job_done(struct conn *c, struct reader *r) {
 	schedule_soon();
 }
 
+static void handle_drain(struct conn *c) {
+	worker_drain(c->worker);
+	// it may leave once it has this and no jobs: TCP keeps order, so any job we gave it before is already there
+	conn_send(c, MSG_DRAIN_OK, NULL, 0);
+}
+
 void handle_message(struct conn *c, uint32_t type, struct reader *r) {
 	if (c->kind == CONN_NEW) {
 		if (type == MSG_HELLO) {
@@ -206,6 +212,8 @@ void handle_message(struct conn *c, uint32_t type, struct reader *r) {
 		handle_job_output(c, r);
 	else if (type == MSG_JOB_DONE)
 		handle_job_done(c, r);
+	else if (type == MSG_DRAIN)
+		handle_drain(c);
 	else
 		log_line("Ignoring unexpected message type %u from worker %d", type, c->worker->id);
 }

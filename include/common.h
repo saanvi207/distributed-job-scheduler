@@ -42,6 +42,7 @@
 #define AGING_SECONDS      10   // each this many seconds in the queue improves a job's priority by 1 (PRIORITY)
 #define WORKER_MAX_JOBS    64   // jobs one worker runs at once
 #define WORKER_TICK_MS     500  // how often the worker checks on its jobs
+#define DRAIN_EXIT_WAIT_MS 2000 // a drained worker waits at most this long for the scheduler to close the connection
 #define JOB_MAX_PROCESSES  64   // RLIMIT_NPROC for jobs; it counts every process of the user they run as
 #define HEARTBEAT_MS       2000 // how often the worker sends a heartbeat
 #define HEARTBEAT_GRACE_MS 500  // a heartbeat counts as missed this long after it was due

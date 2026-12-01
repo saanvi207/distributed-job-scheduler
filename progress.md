@@ -5,8 +5,7 @@
 - [ ] 2C: Scheduler discovery
   - Not done: testing across machines on Linux and macOS
 - [x] 3: Client login
-- [ ] 3: Client commands, submit flags and events
-  - Not done: `cancel` (and its event)
+- [x] 3: Client commands, submit flags and events
 - [x] 4A: Concurrency model
 - [x] 4B: Scheduling algorithms
 - [x] 4C: Heartbeats and fault tolerance
@@ -23,8 +22,7 @@
 - [ ] 7: Logging
   - Not done: logging every worker and job state change and every scheduling decision
 - [ ] 8: Job dependencies and groups
-- [ ] 9: Graceful worker draining
-  - Not done: everything except reading `drain` at the `worker>` prompt, which only says it isn't available yet
+- [x] 9: Graceful worker draining
 - [ ] 10: Preemptible jobs
 - [ ] 11: Fair-share user quotas
 - [ ] 12: Recurring (cron) jobs
