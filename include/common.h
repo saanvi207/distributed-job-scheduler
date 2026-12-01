@@ -44,6 +44,7 @@
 #define WORKER_TICK_MS     500  // how often the worker checks on its jobs
 #define DRAIN_EXIT_WAIT_MS 2000 // a drained worker waits at most this long for the scheduler to close the connection
 #define JOB_MAX_PROCESSES  64   // RLIMIT_NPROC for jobs; it counts every process of the user they run as
+#define JOB_AS_MULTIPLE    2    // RLIMIT_AS is this times -ram; the worker itself kills a job over -ram resident
 #define HEARTBEAT_MS       2000 // how often the worker sends a heartbeat
 #define HEARTBEAT_GRACE_MS 500  // a heartbeat counts as missed this long after it was due
 #define DEAD_AFTER_MISSES  3    // missed heartbeats in a row that make a worker DEAD

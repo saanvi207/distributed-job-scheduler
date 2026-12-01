@@ -147,7 +147,8 @@ static void run_child(struct job *j, const char *dir, int out_fd, int sched_fd) 
 	// only the soft limit, which sends SIGXCPU; the worker's wall-clock kill backs it up
 	if (!set_limit(RLIMIT_CPU, (rlim_t)j->time_s, true))
 		child_fail("cannot limit CPU time");
-	if (!set_limit(RLIMIT_AS, (rlim_t)j->ram_mb * 1024 * 1024, false))
+	// a backstop above -ram: at exactly -ram, allocations would fail before the worker's memory check could see the job reach it
+	if (!set_limit(RLIMIT_AS, (rlim_t)j->ram_mb * JOB_AS_MULTIPLE * 1024 * 1024, false))
 		child_fail("cannot limit memory");
 	if (!set_limit(RLIMIT_NPROC, JOB_MAX_PROCESSES, false))
 		child_fail("cannot limit processes");
@@ -436,16 +437,31 @@ static void kill_job(struct job *j, const char *reason) {
 	prompt_restore();
 }
 
-#ifdef __APPLE__
-// macOS ignores RLIMIT_AS, so the worker watches the job's resident memory itself
+// RLIMIT_AS is only a backstop (and macOS ignores it), so the worker watches the job's resident memory itself
 static bool over_memory(const struct job *j) {
+	uint64_t resident;
+#ifdef __APPLE__
 	struct proc_taskinfo ti;
-
 	if (proc_pidinfo(j->pid, PROC_PIDTASKINFO, 0, &ti, sizeof(ti)) != (int)sizeof(ti))
 		return false;
-	return ti.pti_resident_size > (uint64_t)j->ram_mb * 1024 * 1024;
-}
+	resident = ti.pti_resident_size;
+#else
+	char path[64];
+	snprintf(path, sizeof(path), "/proc/%d/statm", (int)j->pid);
+	FILE *f = fopen(path, "r");
+	if (f == NULL)
+		return false;
+	// the resident size is the second field, in pages
+	unsigned long long size_pages;
+	unsigned long long resident_pages;
+	int n = fscanf(f, "%llu %llu", &size_pages, &resident_pages);
+	fclose(f);
+	if (n != 2)
+		return false;
+	resident = resident_pages * (unsigned long long)sysconf(_SC_PAGESIZE);
 #endif
+	return resident > (uint64_t)j->ram_mb * 1024 * 1024;
+}
 
 static void check_limits(struct job *j) {
 	// already killed, waiting to be reaped
@@ -458,12 +474,10 @@ static void check_limits(struct job *j) {
 		kill_job(j, reason);
 		return;
 	}
-#ifdef __APPLE__
 	if (over_memory(j)) {
 		snprintf(reason, sizeof(reason), "Memory limit exceeded (%dMB limit)", j->ram_mb);
 		kill_job(j, reason);
 	}
-#endif
 }
 
 // the final figures, from the rusage of the reaped job: the OS's exact count for its process and the
@@ -590,12 +604,12 @@ static void stop_job(struct job *j) {
 	j->used = false;
 }
 
-// the connection to the scheduler is gone; once we count as DEAD, it runs these jobs again elsewhere
+// the connection to the scheduler is gone (or we were told to quit); once we count as DEAD, it runs these jobs again elsewhere
 void jobs_kill_all(void) {
 	for (int i = 0; i < WORKER_MAX_JOBS; i++) {
 		if (jobs[i].used) {
 			stop_job(&jobs[i]);
-			log_line("Job %d stopped: lost the connection to the scheduler", jobs[i].id);
+			log_line("Job %d stopped: killed and cleaned up", jobs[i].id);
 		}
 	}
 }

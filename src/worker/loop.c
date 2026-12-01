@@ -3,6 +3,7 @@
 static bool prompt_shown = false;
 static bool stdin_open = true;
 static volatile sig_atomic_t interrupted = 0;
+static volatile sig_atomic_t terminated = 0;
 static bool draining = false;
 // the scheduler's DRAIN_OK: every job it gave us has arrived, so once they're done we may leave
 static bool drain_confirmed = false;
@@ -31,6 +32,11 @@ void prompt_restore(void) {
 static void on_interrupt(int sig) {
 	(void)sig;
 	interrupted = 1;
+}
+
+static void on_terminate(int sig) {
+	(void)sig;
+	terminated = 1;
 }
 
 // `drain` and Ctrl+C; if sending fails, the next read or heartbeat finds the connection gone
@@ -126,7 +132,7 @@ static void close_gracefully(int fd) {
 	close(fd);
 }
 
-// returns when the connection is gone: true if the worker should exit (it was draining), false to reconnect;
+// returns when the connection is gone: true if the worker should exit (it was draining or got SIGTERM/SIGHUP), false to reconnect;
 // cores is what this worker offers
 bool loop_run(int fd, int cores) {
 	// we just registered, so the first heartbeat is due one interval from now
@@ -138,13 +144,22 @@ bool loop_run(int fd, int cores) {
 
 	struct sigaction sa;
 	memset(&sa, 0, sizeof(sa));
-	sa.sa_handler = on_interrupt;
 	sigemptyset(&sa.sa_mask);
 	// no SA_RESTART, so poll() returns EINTR; whole-message reads and writes retry on EINTR
+	sa.sa_handler = on_interrupt;
 	sigaction(SIGINT, &sa, NULL);
+	// `kill <pid>` or a closed terminal: our jobs must not outlive us, since the scheduler runs them again elsewhere
+	sa.sa_handler = on_terminate;
+	sigaction(SIGTERM, &sa, NULL);
+	sigaction(SIGHUP, &sa, NULL);
 
 	bool drained = false;
 	while (!drained) {
+		if (terminated) {
+			prompt_hide();
+			log_line("Terminated: stopping the jobs and exiting.");
+			break;
+		}
 		// Ctrl+C is handled exactly like `drain`
 		if (interrupted) {
 			interrupted = 0;
@@ -227,13 +242,17 @@ bool loop_run(int fd, int cores) {
 		}
 	}
 
-	// while reconnecting there are no jobs to finish, so Ctrl+C quits at once again
+	// while reconnecting there are no jobs, so these signals end the worker at once again
 	signal(SIGINT, SIG_DFL);
+	signal(SIGTERM, SIG_DFL);
+	signal(SIGHUP, SIG_DFL);
 	if (drained) {
 		close_gracefully(fd);
 		return true;
 	}
 	close(fd);
+	if (terminated)
+		return true;
 	// the scheduler runs our jobs again elsewhere once we count as DEAD, so there's nothing left to drain
 	if (draining)
 		log_line("Lost the connection while draining: stopping the jobs and exiting.");

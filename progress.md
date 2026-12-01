@@ -11,13 +11,13 @@
 - [x] 4C: Heartbeats and fault tolerance
 - [x] 4D: Load-aware scheduling
 - [ ] 5A: Isolating and limiting a job
-  - Not done: trying the macOS memory kill (and building the worker) on a Mac; everything else is done and tested on Linux
+  - Not done: trying the macOS memory check (and building the worker) on a Mac; everything else is done and tested on Linux
 - [x] 5B: Output capture
 - [x] 5C: Cancellation
 - [x] 5D: Live resource telemetry
   - Untested: the macOS side (proc_listpgrppids, proc_pidinfo) needs a run on a Mac
 - [x] 5E: Crash diagnosis
-  - Later: preempt (10) and migrate (14) must report their reason the same way when they're written; timeout, macOS memory and cancel already do
+  - Later: preempt (10) and migrate (14) must report their reason the same way when they're written; timeout, memory and cancel already do
 - [x] 6: Streaming logs
 - [ ] 7: Logging
   - Not done: logging every worker and job state change and every scheduling decision
