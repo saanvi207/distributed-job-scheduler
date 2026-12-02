@@ -2,8 +2,7 @@
 
 - [x] 2: Scheduler startup
 - [x] 2B: Worker startup
-- [ ] 2C: Scheduler discovery
-  - Not done: testing across two machines on one network (it works with everything on one machine)
+- [x] 2C: Scheduler discovery
 - [x] 3: Client login
 - [x] 3: Client commands, submit flags and events
 - [x] 4A: Concurrency model
@@ -11,7 +10,6 @@
 - [x] 4C: Heartbeats and fault tolerance
 - [x] 4D: Load-aware scheduling
 - [x] 5A: Isolating and limiting a job
-  - Untested: starting the worker with sudo on a Mac (jobs as nobody); without sudo it's tested on macOS, and both ways on Linux
 - [x] 5B: Output capture
 - [x] 5C: Cancellation
 - [x] 5D: Live resource telemetry
