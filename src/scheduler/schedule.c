@@ -83,7 +83,7 @@ static struct worker *pick_worker(const struct job *j, int avoid, struct worker 
 
 	for (int i = 0; i < MAX_WORKERS; i++) {
 		struct worker *w = &workers[i];
-		if (!worker_fits(w, j) || w->id == avoid)
+		if (!worker_fits(w, j) || w->id == avoid || preempt_kept_from(w, j))
 			continue;
 		if (best == NULL || better_worker(w, best, j)) {
 			second = best;
@@ -214,15 +214,18 @@ static bool worker_big_enough(const struct worker *w, const struct job *j) {
 
 static void log_wait(struct job *j, enum sched_algorithm algo) {
 	bool any = false;
+	const struct worker *kept = NULL;
 	for (int i = 0; i < MAX_WORKERS; i++) {
-		if (worker_big_enough(&workers[i], j)) {
+		if (worker_big_enough(&workers[i], j))
 			any = true;
-			break;
-		}
+		if (kept == NULL && worker_fits(&workers[i], j) && preempt_kept_from(&workers[i], j))
+			kept = &workers[i];
 	}
 
 	char reason[128];
-	if (any)
+	if (kept != NULL)
+		snprintf(reason, sizeof(reason), "Worker %d has room, but it is kept for Job %d, which preempted jobs there", kept->id, kept->kept_for);
+	else if (any)
 		snprintf(reason, sizeof(reason), "no ALIVE worker has %d cores, %dMB RAM and %d GPUs free", j->cores, j->ram_mb, j->gpus);
 	else
 		snprintf(reason, sizeof(reason), "no worker has %d cores, %dMB RAM and %d GPUs in total", j->cores, j->ram_mb, j->gpus);
@@ -292,6 +295,7 @@ static void schedule_pass(enum sched_algorithm algo) {
 		sort_by_priority(queue, n);
 
 	int total_cores = cluster_cores();
+	preempt_new_pass();
 	for (int k = 0; k < n; k++) {
 		if (preempt_held(queue[k]))
 			continue;
@@ -312,6 +316,7 @@ static void schedule_pass(enum sched_algorithm algo) {
 			continue;
 		}
 
+		preempt_reached(queue[k]);
 		struct worker *runner_up;
 		struct worker *w = choose_worker(queue[k], &runner_up);
 		if (w != NULL) {

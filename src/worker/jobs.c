@@ -63,7 +63,7 @@ static gid_t job_gid;
 // at startup, before any fork (getpwnam isn't safe in a child); false if we're root and nobody is missing
 bool jobs_init_user(void) {
 	if (geteuid() != 0) {
-		log_line("WARNING: not running as root, so jobs run as this user without privilege-dropping (no chown to nobody, no setuid, no process limit). Start the worker with sudo to isolate them.");
+		log_line("WARNING: not running as root, so jobs run as this user without privilege-dropping (no chown to nobody, no setuid), and their process limit counts all of this user's processes. Start the worker with sudo to isolate them.");
 		return true;
 	}
 
@@ -164,8 +164,8 @@ static void run_child(struct job *j, const char *dir, int out_fd, int sched_fd) 
 		child_fail("cannot limit memory");
 #endif
 	// it counts every process of the user the job runs as: nobody has few, but without root that's us,
-	// with all our other programs, and the job couldn't start a single process
-	if (drop_privileges && !set_limit(RLIMIT_NPROC, JOB_MAX_PROCESSES, false))
+	// with all our other programs, so there a job that forks may fail at once
+	if (!set_limit(RLIMIT_NPROC, JOB_MAX_PROCESSES, false))
 		child_fail("cannot limit processes");
 
 	char checkpoint_dir[64];
