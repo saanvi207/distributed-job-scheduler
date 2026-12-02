@@ -49,6 +49,8 @@ struct job {
 	int checkpoint_seq; // 0 until the first; counted here, so it goes on across workers
 	size_t checkpoint_size;
 	long checkpoint_ms; // when it arrived
+	bool migrating;     // migrate sent the kill; its JOB_DONE puts it back in the queue
+	int migrated_from;  // the next pass avoids this worker if another one qualifies; 0 once it starts again
 };
 
 struct job *job_add(void);

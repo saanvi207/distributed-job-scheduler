@@ -76,14 +76,14 @@ static bool better_worker(const struct worker *a, const struct worker *b, const 
 	return a->id < b->id;
 }
 
-// the best qualifying worker, or NULL; runner_up is the next best, for the log
-static struct worker *choose_worker(const struct job *j, struct worker **runner_up) {
+// the best qualifying worker other than avoid (0: none), or NULL; runner_up is the next best, for the log
+static struct worker *pick_worker(const struct job *j, int avoid, struct worker **runner_up) {
 	struct worker *best = NULL;
 	struct worker *second = NULL;
 
 	for (int i = 0; i < MAX_WORKERS; i++) {
 		struct worker *w = &workers[i];
-		if (!worker_fits(w, j))
+		if (!worker_fits(w, j) || w->id == avoid)
 			continue;
 		if (best == NULL || better_worker(w, best, j)) {
 			second = best;
@@ -94,6 +94,14 @@ static struct worker *choose_worker(const struct job *j, struct worker **runner_
 	}
 	*runner_up = second;
 	return best;
+}
+
+// a migrated job goes back to the worker it left only if no other worker qualifies (14)
+static struct worker *choose_worker(const struct job *j, struct worker **runner_up) {
+	struct worker *w = pick_worker(j, j->migrated_from, runner_up);
+	if (w == NULL && j->migrated_from != 0)
+		w = pick_worker(j, 0, runner_up);
+	return w;
 }
 
 static void log_choice(const struct job *j, const struct worker *w, const struct worker *runner_up) {
@@ -137,6 +145,23 @@ static bool send_assign(struct worker *w, const struct job *j, bool cached) {
 	return ok;
 }
 
+// a job that saved its progress resumes from the latest checkpoint, which goes right before its JOB_ASSIGN (14)
+static bool send_checkpoint(struct worker *w, const struct job *j) {
+	if (j->checkpoint_seq == 0)
+		return true;
+
+	struct buf b;
+	buf_init(&b);
+	buf_put_u32(&b, (uint32_t)j->id);
+	buf_put_u32(&b, (uint32_t)j->checkpoint_seq);
+	buf_put_bytes(&b, j->checkpoint.data, j->checkpoint.len);
+	bool ok = !b.failed && conn_send(w->conn, MSG_CHECKPOINT_DATA, b.data, b.len);
+	buf_free(&b);
+	if (ok)
+		log_line("Job %d: sending checkpoint #%d (%zu bytes) -> Worker %d", j->id, j->checkpoint_seq, j->checkpoint.len, w->id);
+	return ok;
+}
+
 static void start_job(struct job *j, struct worker *w, const struct worker *runner_up) {
 	// a worker that has the program in its cache gets only the hash
 	bool cached = has_program(w, j);
@@ -149,7 +174,11 @@ static void start_job(struct job *j, struct worker *w, const struct worker *runn
 	}
 
 	log_choice(j, w, runner_up);
-	if (!send_assign(w, j, cached)) {
+	if (j->migrated_from != 0 && w->id == j->migrated_from)
+		log_line("Job %d goes back to Worker %d, which it was migrated off: no other worker qualifies", j->id, w->id);
+	else if (j->migrated_from != 0)
+		log_line("Job %d: Worker %d left out, it was migrated off it", j->id, j->migrated_from);
+	if (!send_checkpoint(w, j) || !send_assign(w, j, cached)) {
 		transfer_stop(j);
 		log_line("Error: could not send job %d to worker %d; it stays QUEUED", j->id, w->id);
 		return;
@@ -164,6 +193,7 @@ static void start_job(struct job *j, struct worker *w, const struct worker *runn
 	j->preempted_by = 0;
 	j->held_for = 0;
 	j->resend_failed = false;
+	j->migrated_from = 0;
 	j->state = JOB_RUNNING;
 	j->worker_id = w->id;
 	j->attempts++;

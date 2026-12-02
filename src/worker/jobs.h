@@ -24,6 +24,8 @@ struct job {
 	SHA256_CTX sha;
 	char hash[HASH_HEX_LEN + 1];
 	long long checkpoint_mtime; // of the last state file sent, so each checkpoint goes once
+	bool migrating;             // migrate sent it SIGTERM; however it ends, it's reported as migrated
+	long sigkill_ms;            // when it gets SIGKILL if it's still running; 0 once sent
 };
 
 bool jobs_init_user(void);

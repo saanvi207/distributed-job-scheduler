@@ -63,7 +63,7 @@ static gid_t job_gid;
 // at startup, before any fork (getpwnam isn't safe in a child); false if we're root and nobody is missing
 bool jobs_init_user(void) {
 	if (geteuid() != 0) {
-		log_line("WARNING: not running as root, so jobs run as this user without privilege-dropping (no chown to nobody, no setuid). Start the worker with sudo to isolate them.");
+		log_line("WARNING: not running as root, so jobs run as this user without privilege-dropping (no chown to nobody, no setuid, no process limit). Start the worker with sudo to isolate them.");
 		return true;
 	}
 
@@ -113,6 +113,9 @@ static bool chown_folder(void) {
 			ok = false;
 	}
 	closedir(d);
+	// a restored checkpoint is one folder down, and the job must own it to replace it (14)
+	if (lchown("checkpoint/state", job_uid, job_gid) < 0 && errno != ENOENT)
+		ok = false;
 	return ok;
 }
 
@@ -155,9 +158,14 @@ static void run_child(struct job *j, const char *dir, int out_fd, int sched_fd) 
 	if (!set_limit(RLIMIT_CPU, (rlim_t)j->time_s, true))
 		child_fail("cannot limit CPU time");
 	// a backstop above -ram: at exactly -ram, allocations would fail before the worker's memory check could see the job reach it
+#ifndef __APPLE__
+	// macOS refuses to lower RLIMIT_AS (and ignores it anyway); there the worker's resident-memory check alone enforces -ram
 	if (!set_limit(RLIMIT_AS, (rlim_t)j->ram_mb * JOB_AS_MULTIPLE * 1024 * 1024, false))
 		child_fail("cannot limit memory");
-	if (!set_limit(RLIMIT_NPROC, JOB_MAX_PROCESSES, false))
+#endif
+	// it counts every process of the user the job runs as: nobody has few, but without root that's us,
+	// with all our other programs, and the job couldn't start a single process
+	if (drop_privileges && !set_limit(RLIMIT_NPROC, JOB_MAX_PROCESSES, false))
 		child_fail("cannot limit processes");
 
 	char checkpoint_dir[64];
@@ -370,6 +378,10 @@ bool jobs_assign(int sched_fd, const uint8_t *payload, size_t len) {
 		fail_job(sched_fd, j, "The worker could not create the job folder");
 		return true;
 	}
+	if (!checkpoint_place(j)) {
+		fail_job(sched_fd, j, "The worker could not restore the job's checkpoint");
+		return true;
+	}
 	if (hash[0] == '\0') {
 		if (!start_job(j, sched_fd))
 			fail_job(sched_fd, j, "The worker could not start the job");
@@ -577,6 +589,13 @@ void jobs_check(int sched_fd) {
 		send_output(sched_fd, j);
 		checkpoint_send(sched_fd, j, job_owner());
 		check_limits(j);
+		if (j->migrating && j->sigkill_ms != 0 && now_ms() >= j->sigkill_ms) {
+			prompt_hide();
+			log_line("Job %d: still running %d s after SIGTERM, sending SIGKILL", j->id, MIGRATE_GRACE_MS / 1000);
+			kill(-j->pid, SIGKILL);
+			j->sigkill_ms = 0;
+			prompt_restore();
+		}
 
 		int status;
 		struct rusage ru;
@@ -596,6 +615,9 @@ void jobs_check(int sched_fd) {
 		if (r < 0) {
 			log_line("Error: lost track of job %d: %s", j->id, strerror(errno));
 			snprintf(diagnosis, sizeof(diagnosis), "The worker lost track of the job");
+		} else if (j->migrating) {
+			// even an exit 0 after the SIGTERM: it stopped because it was moved, not because it was done
+			snprintf(diagnosis, sizeof(diagnosis), "Migrated to another worker");
 		} else if (j->kill_reason[0] != '\0' && WIFSIGNALED(status)) {
 			snprintf(diagnosis, sizeof(diagnosis), "%s", j->kill_reason);
 		} else {
@@ -605,17 +627,22 @@ void jobs_check(int sched_fd) {
 		send_output(sched_fd, j);
 		// one it wrote since the last check, e.g. when it got SIGTERM; it arrives before JOB_DONE
 		checkpoint_send(sched_fd, j, job_owner());
-		send_done(sched_fd, j->id, completed, diagnosis, j->peak_kb, j->page_faults, j->cpu_ms);
-		if (completed)
-			log_line("Job %d RUNNING -> COMPLETED", j->id);
-		else
-			log_line("Job %d RUNNING -> FAILED (%s)", j->id, diagnosis);
 
+		// the folder goes before JOB_DONE: the scheduler may run the job again at once (a migrate,
+		// a requeue), maybe on another worker on this machine that needs the same /tmp/osn_job_<id>
 		close(j->log_fd);
 		char dir[64];
 		snprintf(dir, sizeof(dir), "/tmp/osn_job_%d", j->id);
 		if (!remove_tree(dir))
 			log_line("Error: cannot remove %s: %s", dir, strerror(errno));
+
+		send_done(sched_fd, j->id, completed, diagnosis, j->peak_kb, j->page_faults, j->cpu_ms);
+		if (completed)
+			log_line("Job %d RUNNING -> COMPLETED", j->id);
+		else if (j->migrating)
+			log_line("Job %d stopped for migration: killed and cleaned up.", j->id);
+		else
+			log_line("Job %d RUNNING -> FAILED (%s)", j->id, diagnosis);
 		j->used = false;
 		prompt_restore();
 	}
@@ -701,7 +728,7 @@ bool jobs_kill(int sched_fd, const uint8_t *payload, size_t len) {
 	reader_init(&r, payload, len);
 	uint32_t id = reader_u32(&r);
 	uint32_t reason = reader_u32(&r);
-	if (r.failed || (reason != KILL_CANCEL && reason != KILL_PREEMPT && reason != KILL_REQUEUE))
+	if (r.failed || (reason != KILL_CANCEL && reason != KILL_PREEMPT && reason != KILL_REQUEUE && reason != KILL_MIGRATE))
 		return false;
 
 	struct job *j = NULL;
@@ -713,6 +740,18 @@ bool jobs_kill(int sched_fd, const uint8_t *payload, size_t len) {
 	if (j == NULL)
 		return true;
 
+	// migrate: SIGTERM gives it a chance to write a last checkpoint; jobs_check sends SIGKILL after
+	// MIGRATE_GRACE_MS if it's still running, and reports it once it's gone. Not needed before it started
+	if (reason == KILL_MIGRATE && j->pid > 0) {
+		if (!j->migrating) {
+			j->migrating = true;
+			j->sigkill_ms = now_ms() + MIGRATE_GRACE_MS;
+			kill(-j->pid, SIGTERM);
+			log_line("Job %u: migrating, sent SIGTERM (SIGKILL in %d s if it's still running)", id, MIGRATE_GRACE_MS / 1000);
+		}
+		return true;
+	}
+
 	const char *why = "Cancelled";
 	const char *what = "cancelled";
 	if (reason == KILL_PREEMPT) {
@@ -722,6 +761,9 @@ bool jobs_kill(int sched_fd, const uint8_t *payload, size_t len) {
 		// only after a CACHE_MISS whose program the scheduler can't send any more
 		why = "Requeued";
 		what = "sent back to the queue";
+	} else if (reason == KILL_MIGRATE) {
+		why = "Migrated to another worker";
+		what = "migrated";
 	}
 	// a preempted job resumes from its last checkpoint, which may be newer than the last check
 	if (j->pid > 0)

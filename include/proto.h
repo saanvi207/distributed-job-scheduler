@@ -29,9 +29,11 @@ enum msg_type {
 	MSG_DRAIN_OK,     // scheduler -> worker: empty; every JOB_ASSIGN sent before it has already arrived
 	MSG_CRONS,
 	MSG_CANCEL_CRON,
-	MSG_CACHE_LIST, // worker -> scheduler: u32 count, then count str hashes; everything in its cache, sent after it stores a new program
-	MSG_CACHE_MISS, // worker -> scheduler: u32 job_id, str hash; the program JOB_ASSIGN said it had is gone, so it waits for BINARY_CHUNKs
-	MSG_CHECKPOINT, // worker -> scheduler: u32 job_id, bytes the job's new $OSN_CHECKPOINT_DIR/state (at most CHECKPOINT_MAX); the scheduler numbers them
+	MSG_CACHE_LIST,      // worker -> scheduler: u32 count, then count str hashes; everything in its cache, sent after it stores a new program
+	MSG_CACHE_MISS,      // worker -> scheduler: u32 job_id, str hash; the program JOB_ASSIGN said it had is gone, so it waits for BINARY_CHUNKs
+	MSG_CHECKPOINT,      // worker -> scheduler: u32 job_id, bytes the job's new $OSN_CHECKPOINT_DIR/state (at most CHECKPOINT_MAX); the scheduler numbers them
+	MSG_MIGRATE,         // client -> scheduler: u32 job_id; move a RUNNING job to another worker
+	MSG_CHECKPOINT_DATA, // scheduler -> worker: u32 job_id, u32 seq, bytes the state file to resume from; sent right before that job's JOB_ASSIGN
 };
 
 // why the scheduler wants a running job killed
@@ -39,6 +41,7 @@ enum kill_reason {
 	KILL_CANCEL,
 	KILL_PREEMPT,
 	KILL_REQUEUE, // after a CACHE_MISS the program can't be sent any more; it goes back to the queue to be hashed again
+	KILL_MIGRATE, // SIGTERM, so the job can save a last checkpoint, then SIGKILL after MIGRATE_GRACE_MS
 };
 
 // the text of an OK reply to SUBMIT is just the new job ID, e.g. "7"

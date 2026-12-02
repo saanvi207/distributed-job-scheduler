@@ -44,7 +44,7 @@ static int pick_victims(const struct worker *w, const struct job *j, struct job 
 	int n = 0;
 	for (int id = 1; id <= jobs_total() && n < max; id++) {
 		struct job *o = job_find(id);
-		if (o->state != JOB_RUNNING || o->worker_id != w->id || !o->preemptible || o->preempted_by != 0)
+		if (o->state != JOB_RUNNING || o->worker_id != w->id || !o->preemptible || o->preempted_by != 0 || o->migrating)
 			continue;
 		int k = n;
 		while (k > 0 && victim_first(o, victims[k - 1])) {

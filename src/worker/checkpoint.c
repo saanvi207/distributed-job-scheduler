@@ -1,5 +1,61 @@
 #include "worker.h"
 
+// the checkpoint a CHECKPOINT_DATA brought; the scheduler sends it right before that job's JOB_ASSIGN, so one is enough
+static int pending_job = 0;
+static uint32_t pending_seq;
+static uint8_t pending_data[CHECKPOINT_MAX];
+static size_t pending_len;
+
+// CHECKPOINT_DATA; returns false if the payload doesn't parse
+bool checkpoint_receive(const uint8_t *payload, size_t len) {
+	struct reader r;
+	const uint8_t *data;
+
+	reader_init(&r, payload, len);
+	uint32_t id = reader_u32(&r);
+	uint32_t seq = reader_u32(&r);
+	size_t n = reader_bytes(&r, &data);
+	if (r.failed || id == 0 || id > INT_MAX || n > CHECKPOINT_MAX)
+		return false;
+
+	if (n > 0)
+		memcpy(pending_data, data, n);
+	pending_len = n;
+	pending_seq = seq;
+	pending_job = (int)id;
+	return true;
+}
+
+// before the job starts: a checkpoint that came for it becomes $OSN_CHECKPOINT_DIR/state, to resume from
+bool checkpoint_place(struct job *j) {
+	if (pending_job != j->id) {
+		pending_job = 0;
+		return true;
+	}
+	pending_job = 0;
+
+	char path[96];
+	snprintf(path, sizeof(path), "/tmp/osn_job_%d/checkpoint/state", j->id);
+	// the folder was just made empty, so there is no old file or link to meet
+	int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
+	if (fd < 0) {
+		log_line("Error: cannot create %s: %s", path, strerror(errno));
+		return false;
+	}
+	int rc = write_all(fd, pending_data, pending_len);
+	// its time is remembered, so this same checkpoint isn't sent straight back as a new one
+	struct stat st;
+	if (rc == 0 && fstat(fd, &st) == 0)
+		j->checkpoint_mtime = mtime_ns(&st);
+	close(fd);
+	if (rc < 0) {
+		log_line("Error: cannot write %s: %s", path, strerror(errno));
+		return false;
+	}
+	log_line("Job %d: resuming from checkpoint #%u (%zu bytes)", j->id, pending_seq, pending_len);
+	return true;
+}
+
 // the job's OSN_CHECKPOINT_DIR; the child gives it to nobody along with the rest of the job folder
 bool checkpoint_make_dir(int job_id) {
 	char dir[64];

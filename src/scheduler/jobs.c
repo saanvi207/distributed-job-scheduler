@@ -106,6 +106,8 @@ void jobs_rescue(int worker_id) {
 			continue;
 
 		transfer_stop(j);
+		// a migration that never got its JOB_DONE: the worker died, so this counts as a lost attempt
+		j->migrating = false;
 		if (j->attempts >= MAX_ATTEMPTS) {
 			j->state = JOB_FAILED_PERMANENT;
 			snprintf(j->diagnosis, sizeof(j->diagnosis), "Its worker died on all %d attempts", MAX_ATTEMPTS);
