@@ -32,10 +32,19 @@ static void handle_register(struct conn *c, struct reader *r) {
 		conn_close(c);
 		return;
 	}
+	// the programs it already has; the connection isn't a worker's yet, so closing it leaves the record unused
+	if (!worker_read_cached(w, r)) {
+		log_line("Closing connection from %s: invalid registration", c->ip);
+		w->used = false;
+		conn_close(c);
+		return;
+	}
 
 	c->kind = CONN_WORKER;
 	c->worker = w;
 	log_line("Worker %d connected. Cores: %d, RAM: %dMB, GPU: %d", w->id, w->cores, w->ram_mb, w->gpus);
+	if (w->cached_count > 0)
+		log_line("Worker %d has %d programs cached", w->id, w->cached_count);
 	schedule_soon();
 
 	struct buf b;
@@ -156,6 +165,10 @@ static void handle_job_done(struct conn *c, struct reader *r) {
 		preempt_requeue(j, c->worker);
 		return;
 	}
+	if (!completed && j->resend_failed) {
+		transfer_requeue(j, c->worker);
+		return;
+	}
 	worker_release(c->worker, j);
 	strcpy(j->diagnosis, diagnosis);
 	set_final_usage(j, peak_kb, page_faults, cpu_ms);
@@ -172,6 +185,35 @@ static void handle_job_done(struct conn *c, struct reader *r) {
 	logs_job_ended(j);
 	deps_job_ended(j);
 	schedule_soon();
+}
+
+// sent after the worker stores a new program: everything in its cache now
+static void handle_cache_list(struct conn *c, struct reader *r) {
+	if (!worker_read_cached(c->worker, r)) {
+		log_line("Closing connection from worker %d: cache list doesn't parse", c->worker->id);
+		conn_close(c);
+		return;
+	}
+	log_line("Worker %d now has %d programs cached", c->worker->id, c->worker->cached_count);
+}
+
+// the program we said it had cached is gone; it waits for the whole file, and this isn't a new attempt
+static void handle_cache_miss(struct conn *c, struct reader *r) {
+	uint32_t id = reader_u32(r);
+	char hash[HASH_HEX_LEN + 1];
+	reader_str(r, hash, sizeof(hash));
+	if (r->failed) {
+		log_line("Closing connection from worker %d: cache miss doesn't parse", c->worker->id);
+		conn_close(c);
+		return;
+	}
+
+	worker_forget_program(c->worker, hash);
+	struct job *j = worker_job(c, id);
+	// e.g. cancelled or preempted meanwhile: the kill we sent cleans it up on the worker
+	if (j == NULL || j->preempted_by != 0 || strcmp(j->hash, hash) != 0)
+		return;
+	transfer_resend(j, c->worker);
 }
 
 static void handle_drain(struct conn *c) {
@@ -223,6 +265,10 @@ void handle_message(struct conn *c, uint32_t type, struct reader *r) {
 		handle_job_done(c, r);
 	else if (type == MSG_DRAIN)
 		handle_drain(c);
+	else if (type == MSG_CACHE_LIST)
+		handle_cache_list(c, r);
+	else if (type == MSG_CACHE_MISS)
+		handle_cache_miss(c, r);
 	else
 		log_line("Ignoring unexpected message type %u from worker %d", type, c->worker->id);
 }

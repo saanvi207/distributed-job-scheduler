@@ -42,6 +42,8 @@ struct job {
 	bool sending;
 	int file_fd;
 	uint64_t file_left;
+	// a CACHE_MISS found the file changed or unreadable: requeued once the worker confirms the kill
+	bool resend_failed;
 };
 
 struct job *job_add(void);

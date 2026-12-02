@@ -25,6 +25,6 @@
 - [x] 10: Preemptible jobs
 - [x] 11: Fair-share user quotas
 - [x] 12: Recurring (cron) jobs
-- [ ] 13: Executable caching
-  - Not done: the worker cache, preferring workers that have the program, the cache size limit (sending and hashing binaries is done)
+- [x] 13: Executable caching
+  - Untested: the macOS side (the cache's modification times, st_mtimespec) needs a run on a Mac
 - [ ] 14: Checkpoints and live job migration

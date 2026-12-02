@@ -198,12 +198,22 @@ static void send_output(int sched_fd, struct job *j) {
 	}
 }
 
+// a program that was still arriving: its half-written file in the cache folder is deleted
+static void drop_partial(struct job *j) {
+	if (!j->receiving)
+		return;
+	close(j->file_fd);
+	char temp[PATH_MAX];
+	cache_temp_path(j->id, temp, sizeof(temp));
+	unlink(temp);
+	j->receiving = false;
+}
+
 static void fail_job(int sched_fd, struct job *j, const char *reason) {
 	prompt_hide();
 	log_line("Error: job %d failed before it started: %s", j->id, reason);
 	send_done(sched_fd, j->id, false, reason, 0, 0, 0);
-	if (j->receiving)
-		close(j->file_fd);
+	drop_partial(j);
 	char dir[64];
 	snprintf(dir, sizeof(dir), "/tmp/osn_job_%d", j->id);
 	remove_tree(dir);
@@ -251,23 +261,57 @@ static bool start_job(struct job *j, int sched_fd) {
 	return true;
 }
 
+// the program is in the cache: the job gets its own copy in its folder (5A) and starts
+static void run_from_cache(int sched_fd, struct job *j, const char *cached) {
+	char path[PATH_MAX];
+	snprintf(path, sizeof(path), "/tmp/osn_job_%d/%s", j->id, j->name);
+	if (!cache_copy(cached, path)) {
+		fail_job(sched_fd, j, "The worker could not copy the program into the job folder");
+		return;
+	}
+	cache_touch(cached);
+	if (!start_job(j, sched_fd))
+		fail_job(sched_fd, j, "The worker could not start the job");
+}
+
+// the whole program has arrived in the cache folder; it's kept only if it matches its hash
 static void file_done(int sched_fd, struct job *j) {
 	prompt_hide();
 	close(j->file_fd);
 	j->receiving = false;
 
+	char temp[PATH_MAX];
+	cache_temp_path(j->id, temp, sizeof(temp));
 	BYTE digest[SHA256_BLOCK_SIZE];
 	char got[HASH_HEX_LEN + 1];
 	sha256_final(&j->sha, digest);
 	hash_hex(digest, got);
 	if (strcmp(got, j->hash) != 0) {
+		unlink(temp);
 		fail_job(sched_fd, j, "The program file arrived damaged");
 		return;
 	}
 
-	log_line("Job %d: received %s (%llu bytes, sha256 %.8s...)", j->id, j->name, (unsigned long long)j->size, j->hash);
-	if (!start_job(j, sched_fd))
-		fail_job(sched_fd, j, "The worker could not start the job");
+	char cached[PATH_MAX];
+	if (!cache_store(temp, j->hash, j->name, cached, sizeof(cached))) {
+		fail_job(sched_fd, j, "The worker could not save the program in its cache");
+		return;
+	}
+	log_line("Job %d: received %s (%llu bytes, sha256 %.8s...), saved in the cache", j->id, j->name, (unsigned long long)j->size, j->hash);
+	// the list goes after the eviction, so the scheduler never thinks we still have what was deleted
+	cache_evict(j->hash);
+	cache_send_list(sched_fd);
+	run_from_cache(sched_fd, j, cached);
+}
+
+static void send_cache_miss(int sched_fd, const struct job *j) {
+	struct buf b;
+
+	buf_init(&b);
+	buf_put_u32(&b, (uint32_t)j->id);
+	buf_put_str(&b, j->hash);
+	buf_send(sched_fd, MSG_CACHE_MISS, &b);
+	buf_free(&b);
 }
 
 // returns false if the payload doesn't parse
@@ -281,7 +325,7 @@ bool jobs_assign(int sched_fd, const uint8_t *payload, size_t len) {
 	reader_str(&r, name, sizeof(name));
 	reader_str(&r, hash, sizeof(hash));
 	uint64_t size = reader_u64(&r);
-	reader_u32(&r); // todo (13): whether we already have the file
+	uint32_t cached = reader_u32(&r);
 	uint32_t ram_mb = reader_u32(&r);
 	uint32_t time_s = reader_u32(&r);
 	// a '/' in the name would let the program land outside its job folder
@@ -320,18 +364,31 @@ bool jobs_assign(int sched_fd, const uint8_t *payload, size_t len) {
 		return true;
 	}
 
-	char path[PATH_MAX];
-	snprintf(path, sizeof(path), "%s/%s", dir, name);
-	int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0755);
-	if (fd < 0) {
-		fail_job(sched_fd, j, "The worker could not save the program file");
-		return true;
-	}
 	j->transferred = true;
-	j->receiving = true;
-	j->file_fd = fd;
 	j->size = size;
 	strcpy(j->hash, hash);
+	if (cached) {
+		char path[PATH_MAX];
+		if (cache_find(hash, path, sizeof(path))) {
+			log_line("Job %d: %s found in the cache (sha256 %.8s...)", j->id, name, hash);
+			run_from_cache(sched_fd, j, path);
+			return true;
+		}
+		// the scheduler drops it from its list for us and sends the whole file; the job stays on this attempt
+		log_line("Job %d: %s (sha256 %.8s...) is no longer in the cache, asking for the file", j->id, name, hash);
+		send_cache_miss(sched_fd, j);
+	}
+
+	// it arrives in the cache folder, and file_done moves it into place once its hash matches
+	char temp[PATH_MAX];
+	cache_temp_path(j->id, temp, sizeof(temp));
+	int fd = open(temp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+	if (fd < 0) {
+		fail_job(sched_fd, j, "The worker could not save the program in its cache");
+		return true;
+	}
+	j->receiving = true;
+	j->file_fd = fd;
 	sha256_init(&j->sha);
 	if (size == 0)
 		file_done(sched_fd, j);
@@ -571,6 +628,15 @@ void jobs_put_usage(struct buf *b) {
 	}
 }
 
+// a job started from this cached program hasn't finished, so the program isn't evicted (13)
+bool jobs_using(const char *hash) {
+	for (int i = 0; i < WORKER_MAX_JOBS; i++) {
+		if (jobs[i].used && !jobs[i].receiving && strcmp(jobs[i].hash, hash) == 0)
+			return true;
+	}
+	return false;
+}
+
 // the jobs we still have to finish, including those whose program file is still arriving
 int jobs_active(void) {
 	int n = 0;
@@ -583,8 +649,7 @@ int jobs_active(void) {
 
 // kills and reaps the job (or drops its half-received program), deletes its folder and forgets it
 static void stop_job(struct job *j) {
-	if (j->receiving)
-		close(j->file_fd);
+	drop_partial(j);
 	// pid is 0 while the program file is still arriving, and kill(0, ...) would hit our whole process group
 	if (j->pid > 0) {
 		kill(-j->pid, SIGKILL);
@@ -621,7 +686,7 @@ bool jobs_kill(int sched_fd, const uint8_t *payload, size_t len) {
 	reader_init(&r, payload, len);
 	uint32_t id = reader_u32(&r);
 	uint32_t reason = reader_u32(&r);
-	if (r.failed || (reason != KILL_CANCEL && reason != KILL_PREEMPT))
+	if (r.failed || (reason != KILL_CANCEL && reason != KILL_PREEMPT && reason != KILL_REQUEUE))
 		return false;
 
 	struct job *j = NULL;
@@ -634,10 +699,17 @@ bool jobs_kill(int sched_fd, const uint8_t *payload, size_t len) {
 		return true;
 
 	const char *why = "Cancelled";
-	if (reason == KILL_PREEMPT)
+	const char *what = "cancelled";
+	if (reason == KILL_PREEMPT) {
 		why = "Preempted";
+		what = "preempted";
+	} else if (reason == KILL_REQUEUE) {
+		// only after a CACHE_MISS whose program the scheduler can't send any more
+		why = "Requeued";
+		what = "sent back to the queue";
+	}
 	stop_job(j);
-	log_line("Job %u %s: killed and cleaned up.", id, reason == KILL_PREEMPT ? "preempted" : "cancelled");
+	log_line("Job %u %s: killed and cleaned up.", id, what);
 	// confirms the kill, so the scheduler frees its cores and RAM
 	send_done(sched_fd, (int)id, false, why, j->peak_kb, j->page_faults, j->cpu_ms);
 	return true;

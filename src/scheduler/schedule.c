@@ -52,14 +52,23 @@ static bool worker_fits(const struct worker *w, const struct job *j) {
 	return w->used && w->state == WORKER_ALIVE && w->conn != NULL && w->free_cores >= j->cores && w->free_ram_mb >= j->ram_mb && w->free_gpus >= j->gpus;
 }
 
-// the spec's tiebreaks: idle over busy, then lower CPU load, then fewer running jobs; then the lower ID
-// todo (13): a cached binary goes after idle
-static bool better_worker(const struct worker *a, const struct worker *b) {
+// a PATH command has no hash, so no worker counts as having it
+static bool has_program(const struct worker *w, const struct job *j) {
+	return j->hash[0] != '\0' && worker_has_program(w, j->hash);
+}
+
+// the spec's tiebreaks: idle over busy, then the program cached (13), then lower CPU load, then fewer
+// running jobs; then the lower ID
+static bool better_worker(const struct worker *a, const struct worker *b, const struct job *j) {
 	bool a_idle = a->running_jobs == 0;
 	bool b_idle = b->running_jobs == 0;
 
 	if (a_idle != b_idle)
 		return a_idle;
+	bool a_cached = has_program(a, j);
+	bool b_cached = has_program(b, j);
+	if (a_cached != b_cached)
+		return a_cached;
 	if (a->cpu_load != b->cpu_load)
 		return a->cpu_load < b->cpu_load;
 	if (a->running_jobs != b->running_jobs)
@@ -76,10 +85,10 @@ static struct worker *choose_worker(const struct job *j, struct worker **runner_
 		struct worker *w = &workers[i];
 		if (!worker_fits(w, j))
 			continue;
-		if (best == NULL || better_worker(w, best)) {
+		if (best == NULL || better_worker(w, best, j)) {
 			second = best;
 			best = w;
-		} else if (second == NULL || better_worker(w, second)) {
+		} else if (second == NULL || better_worker(w, second, j)) {
 			second = w;
 		}
 	}
@@ -93,6 +102,10 @@ static void log_choice(const struct job *j, const struct worker *w, const struct
 		log_line("Job %d -> Worker %d (the only worker with room)", j->id, w->id);
 	else if ((w->running_jobs == 0) != (runner_up->running_jobs == 0))
 		log_line("Job %d -> Worker %d (chosen over %d: idle vs busy)", j->id, w->id, runner_up->id);
+	else if (has_program(w, j) != has_program(runner_up, j) && w->running_jobs == 0)
+		log_line("Job %d -> Worker %d (chosen over %d: binary cached vs not cached, both idle)", j->id, w->id, runner_up->id);
+	else if (has_program(w, j) != has_program(runner_up, j))
+		log_line("Job %d -> Worker %d (chosen over %d: binary cached vs not cached, both busy)", j->id, w->id, runner_up->id);
 	else if (w->cpu_load != runner_up->cpu_load)
 		log_line("Job %d -> Worker %d (chosen over %d: CPU %d%% vs %d%%)", j->id, w->id, runner_up->id, w->cpu_load, runner_up->cpu_load);
 	else if (w->running_jobs != runner_up->running_jobs)
@@ -101,7 +114,7 @@ static void log_choice(const struct job *j, const struct worker *w, const struct
 		log_line("Job %d -> Worker %d (chosen over %d: both CPU %d%% with %d running jobs, lower ID)", j->id, w->id, runner_up->id, w->cpu_load, w->running_jobs);
 }
 
-static bool send_assign(struct worker *w, const struct job *j) {
+static bool send_assign(struct worker *w, const struct job *j, bool cached) {
 	// a file is sent under its own name; a PATH command is run by name
 	const char *name = strrchr(j->path, '/');
 	if (name == NULL)
@@ -115,7 +128,7 @@ static bool send_assign(struct worker *w, const struct job *j) {
 	buf_put_str(&b, name);
 	buf_put_str(&b, j->hash);
 	buf_put_u64(&b, j->size);
-	buf_put_u32(&b, 0); // todo (13): 1 if the worker already has the file
+	buf_put_u32(&b, cached);
 	buf_put_u32(&b, (uint32_t)j->ram_mb);
 	buf_put_u32(&b, (uint32_t)j->time_s);
 
@@ -125,7 +138,9 @@ static bool send_assign(struct worker *w, const struct job *j) {
 }
 
 static void start_job(struct job *j, struct worker *w, const struct worker *runner_up) {
-	if (j->hash[0] != '\0') {
+	// a worker that has the program in its cache gets only the hash
+	bool cached = has_program(w, j);
+	if (j->hash[0] != '\0' && !cached) {
 		char err[128];
 		if (!transfer_open(j, err, sizeof(err))) {
 			job_fail(j, err);
@@ -134,18 +149,21 @@ static void start_job(struct job *j, struct worker *w, const struct worker *runn
 	}
 
 	log_choice(j, w, runner_up);
-	if (!send_assign(w, j)) {
+	if (!send_assign(w, j, cached)) {
 		transfer_stop(j);
 		log_line("Error: could not send job %d to worker %d; it stays QUEUED", j->id, w->id);
 		return;
 	}
-	if (j->hash[0] != '\0')
+	if (cached)
+		log_line("Job %d: %s already cached (sha256 %.8s...) on Worker %d, not sending", j->id, j->path, j->hash, w->id);
+	else if (j->hash[0] != '\0')
 		log_line("Job %d: sending %s (%llu bytes, sha256 %.8s...) -> Worker %d", j->id, j->path, (unsigned long long)j->size, j->hash, w->id);
 
 	worker_take(w, j);
 	j->wait_reason[0] = '\0';
 	j->preempted_by = 0;
 	j->held_for = 0;
+	j->resend_failed = false;
 	j->state = JOB_RUNNING;
 	j->worker_id = w->id;
 	j->attempts++;
