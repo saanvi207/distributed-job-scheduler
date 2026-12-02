@@ -55,6 +55,7 @@
 #define HASHERS_MAX        4               // processes the scheduler runs at once to hash program files
 #define CACHE_DIR          "cache"         // the worker's program cache, relative to where it runs; OSN_CACHE_DIR overrides it
 #define CACHE_SIZE_MB      512             // the most its programs may take together; OSN_CACHE_SIZE_MB overrides it
+#define CHECKPOINT_MAX     (64 * 1024)     // a job's checkpoint file; a bigger one isn't sent
 #define MSG_HEADER_SIZE    8               // u32 type + u32 length
 #define MSG_MAX_PAYLOAD    (1024u * 1024u) // bigger data, like binaries, goes in chunks
 

@@ -31,6 +31,7 @@ enum msg_type {
 	MSG_CANCEL_CRON,
 	MSG_CACHE_LIST, // worker -> scheduler: u32 count, then count str hashes; everything in its cache, sent after it stores a new program
 	MSG_CACHE_MISS, // worker -> scheduler: u32 job_id, str hash; the program JOB_ASSIGN said it had is gone, so it waits for BINARY_CHUNKs
+	MSG_CHECKPOINT, // worker -> scheduler: u32 job_id, bytes the job's new $OSN_CHECKPOINT_DIR/state (at most CHECKPOINT_MAX); the scheduler numbers them
 };
 
 // why the scheduler wants a running job killed

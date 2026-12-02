@@ -79,6 +79,13 @@ bool jobs_init_user(void) {
 	return true;
 }
 
+// the user the job's files belong to
+static uid_t job_owner(void) {
+	if (drop_privileges)
+		return job_uid;
+	return geteuid();
+}
+
 // in the child: the reason goes to the job's output.log, and 126 is the shell's "could not be started"
 static void child_fail(const char *what) {
 	fprintf(stderr, "Job setup failed: %s: %s\n", what, strerror(errno));
@@ -152,6 +159,11 @@ static void run_child(struct job *j, const char *dir, int out_fd, int sched_fd) 
 		child_fail("cannot limit memory");
 	if (!set_limit(RLIMIT_NPROC, JOB_MAX_PROCESSES, false))
 		child_fail("cannot limit processes");
+
+	char checkpoint_dir[64];
+	snprintf(checkpoint_dir, sizeof(checkpoint_dir), "%s/checkpoint", dir);
+	if (setenv("OSN_CHECKPOINT_DIR", checkpoint_dir, 1) < 0)
+		child_fail("cannot set OSN_CHECKPOINT_DIR");
 
 	char prog[NAME_MAX + 3];
 	snprintf(prog, sizeof(prog), "%s%s", j->transferred ? "./" : "", j->name);
@@ -354,7 +366,7 @@ bool jobs_assign(int sched_fd, const uint8_t *payload, size_t len) {
 	j->used = true;
 
 	char dir[64];
-	if (!make_job_dir(j->id, dir, sizeof(dir))) {
+	if (!make_job_dir(j->id, dir, sizeof(dir)) || !checkpoint_make_dir(j->id)) {
 		fail_job(sched_fd, j, "The worker could not create the job folder");
 		return true;
 	}
@@ -563,6 +575,7 @@ void jobs_check(int sched_fd) {
 			continue;
 
 		send_output(sched_fd, j);
+		checkpoint_send(sched_fd, j, job_owner());
 		check_limits(j);
 
 		int status;
@@ -590,6 +603,8 @@ void jobs_check(int sched_fd) {
 		}
 
 		send_output(sched_fd, j);
+		// one it wrote since the last check, e.g. when it got SIGTERM; it arrives before JOB_DONE
+		checkpoint_send(sched_fd, j, job_owner());
 		send_done(sched_fd, j->id, completed, diagnosis, j->peak_kb, j->page_faults, j->cpu_ms);
 		if (completed)
 			log_line("Job %d RUNNING -> COMPLETED", j->id);
@@ -708,6 +723,9 @@ bool jobs_kill(int sched_fd, const uint8_t *payload, size_t len) {
 		why = "Requeued";
 		what = "sent back to the queue";
 	}
+	// a preempted job resumes from its last checkpoint, which may be newer than the last check
+	if (j->pid > 0)
+		checkpoint_send(sched_fd, j, job_owner());
 	stop_job(j);
 	log_line("Job %u %s: killed and cleaned up.", id, what);
 	// confirms the kill, so the scheduler frees its cores and RAM

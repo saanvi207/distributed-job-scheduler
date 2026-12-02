@@ -18,6 +18,7 @@
 #include "common.h"
 
 #include "cache.h"
+#include "checkpoint.h"
 #include "config.h"
 #include "conn.h"
 #include "hostinfo.h"

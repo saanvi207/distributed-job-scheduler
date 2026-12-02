@@ -28,3 +28,4 @@
 - [x] 13: Executable caching
   - Untested: the macOS side (the cache's modification times, st_mtimespec) needs a run on a Mac
 - [ ] 14: Checkpoints and live job migration
+  - Not done: sending the saved checkpoint when a job starts again (CHECKPOINT_DATA), and the migrate command

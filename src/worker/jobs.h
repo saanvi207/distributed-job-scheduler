@@ -23,6 +23,7 @@ struct job {
 	uint64_t received;
 	SHA256_CTX sha;
 	char hash[HASH_HEX_LEN + 1];
+	long long checkpoint_mtime; // of the last state file sent, so each checkpoint goes once
 };
 
 bool jobs_init_user(void);

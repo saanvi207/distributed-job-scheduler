@@ -14,8 +14,8 @@ static bool entry_hash(const char *file, char hash[HASH_HEX_LEN + 1]) {
 	return true;
 }
 
-// a file's modification time in nanoseconds: when a job last started from it (cache_touch)
-static long long mtime_ns(const struct stat *st) {
+// a file's modification time in nanoseconds; for a cached program, when a job last started from it (cache_touch)
+long long mtime_ns(const struct stat *st) {
 #ifdef __APPLE__
 	return (long long)st->st_mtimespec.tv_sec * 1000000000LL + st->st_mtimespec.tv_nsec;
 #else

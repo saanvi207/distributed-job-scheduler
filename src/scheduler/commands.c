@@ -224,8 +224,7 @@ void cmd_submit(struct conn *c, struct reader *r) {
 	} else if (j->state == JOB_CANCELLED) {
 		log_line("Job %d SUBMITTED by %s -> CANCELLED (%s)", j->id, j->user, j->diagnosis);
 		snprintf(reply, sizeof(reply), "%d CANCELLED: %s", j->id, j->diagnosis);
-		logs_job_ended(j);
-		deps_job_ended(j);
+		job_ended(j);
 	} else {
 		log_line("Job %d SUBMITTED by %s", j->id, j->user);
 		snprintf(reply, sizeof(reply), "%d", j->id);
@@ -283,6 +282,9 @@ void cmd_status(struct conn *c, struct reader *r) {
 		text_add(&text, " - CPU Time: %llu.%llus\n", (unsigned long long)(j->cpu_ms / 1000), (unsigned long long)(j->cpu_ms % 1000 / 100));
 	}
 
+	if (j->checkpoint_seq > 0)
+		text_add(&text, " - Checkpoint: #%d, %zu bytes, saved %lds ago\n", j->checkpoint_seq, j->checkpoint_size, (now_ms() - j->checkpoint_ms) / 1000);
+
 	if (j->worker_id == 0)
 		text_add(&text, "[Job %d] Assigned to: None", j->id);
 	else
@@ -326,8 +328,7 @@ void cmd_cancel(struct conn *c, struct reader *r) {
 	j->state = JOB_CANCELLED;
 	snprintf(j->diagnosis, sizeof(j->diagnosis), "Cancelled (requested by %s)", c->user);
 	conn_event(j->user, "Job %d %s -> CANCELLED (requested by %s).", j->id, was, c->user);
-	logs_job_ended(j);
-	deps_job_ended(j);
+	job_ended(j);
 	// a cancelled QUEUED job may have been holding up the queue
 	schedule_soon();
 
