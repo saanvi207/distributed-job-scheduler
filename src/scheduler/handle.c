@@ -127,6 +127,31 @@ static void set_final_usage(struct job *j, uint64_t peak_kb, uint64_t page_fault
 	j->cpu_ms = cpu_ms;
 }
 
+// the job stopped for a migrate (it may even have exited 0 after its SIGTERM): back to the queue without
+// costing an attempt, keeping its place and aging like a rescued job
+static void migrate_requeue(struct job *j, struct worker *w) {
+	worker_release(w, j);
+	j->state = JOB_QUEUED;
+	j->attempts--;
+	j->queued_ms = now_ms() - j->waited_ms;
+	j->migrating = false;
+
+	char marker[96];
+	const char *newline = "";
+	if (j->output.len > 0 && j->output.data[j->output.len - 1] != '\n')
+		newline = "\n";
+	int n = snprintf(marker, sizeof(marker), "%s--- migrated off Worker %d ---\n", newline, w->id);
+	job_add_output(j, (const uint8_t *)marker, (size_t)n);
+	j->worker_id = 0;
+
+	log_line("Job %d RUNNING -> QUEUED (migrated off Worker %d, attempt not counted)", j->id, w->id);
+	if (j->checkpoint_seq > 0)
+		conn_event(j->user, "Job %d stopped on Worker %d and moved back to QUEUED; it resumes from checkpoint #%d.", j->id, w->id, j->checkpoint_seq);
+	else
+		conn_event(j->user, "Job %d stopped on Worker %d and moved back to QUEUED; it restarts from the beginning (no checkpoint).", j->id, w->id);
+	schedule_soon();
+}
+
 static void handle_job_done(struct conn *c, struct reader *r) {
 	uint32_t id = reader_u32(r);
 	uint32_t completed = reader_u32(r);
@@ -161,6 +186,10 @@ static void handle_job_done(struct conn *c, struct reader *r) {
 	}
 
 	transfer_stop(j);
+	if (j->migrating) {
+		migrate_requeue(j, c->worker);
+		return;
+	}
 	if (!completed && j->preempted_by != 0) {
 		preempt_requeue(j, c->worker);
 		return;
@@ -182,9 +211,39 @@ static void handle_job_done(struct conn *c, struct reader *r) {
 		log_line("[ERROR] Job %d Failed. Diagnosis: %s.", j->id, diagnosis);
 		conn_event(j->user, "Job %d FAILED. Reason: %s.", j->id, diagnosis);
 	}
-	logs_job_ended(j);
-	deps_job_ended(j);
+	job_ended(j);
 	schedule_soon();
+}
+
+// a running job saved its progress; only the latest checkpoint is kept, to resume from (14)
+static void handle_checkpoint(struct conn *c, struct reader *r) {
+	uint32_t id = reader_u32(r);
+	const uint8_t *data;
+	size_t len = reader_bytes(r, &data);
+	if (r->failed || len > CHECKPOINT_MAX) {
+		log_line("Closing connection from worker %d: checkpoint doesn't parse", c->worker->id);
+		conn_close(c);
+		return;
+	}
+
+	struct job *j = worker_job(c, id);
+	if (j == NULL)
+		return;
+	// copied first, so running out of memory keeps the previous one
+	struct buf copy;
+	buf_init(&copy);
+	buf_put_raw(&copy, data, len);
+	if (copy.failed) {
+		log_line("Error: out of memory keeping a checkpoint of job %d", j->id);
+		buf_free(&copy);
+		return;
+	}
+	buf_free(&j->checkpoint);
+	j->checkpoint = copy;
+	j->checkpoint_seq++;
+	j->checkpoint_size = len;
+	j->checkpoint_ms = now_ms();
+	log_line("Job %d: checkpoint #%d from Worker %d (%zu bytes)", j->id, j->checkpoint_seq, c->worker->id, len);
 }
 
 // sent after the worker stores a new program: everything in its cache now
@@ -244,6 +303,8 @@ void handle_message(struct conn *c, uint32_t type, struct reader *r) {
 			cmd_status(c, r);
 		else if (type == MSG_CANCEL)
 			cmd_cancel(c, r);
+		else if (type == MSG_MIGRATE)
+			cmd_migrate(c, r);
 		else if (type == MSG_CRONS)
 			cmd_crons(c);
 		else if (type == MSG_CANCEL_CRON)
@@ -269,6 +330,8 @@ void handle_message(struct conn *c, uint32_t type, struct reader *r) {
 		handle_cache_list(c, r);
 	else if (type == MSG_CACHE_MISS)
 		handle_cache_miss(c, r);
+	else if (type == MSG_CHECKPOINT)
+		handle_checkpoint(c, r);
 	else
 		log_line("Ignoring unexpected message type %u from worker %d", type, c->worker->id);
 }

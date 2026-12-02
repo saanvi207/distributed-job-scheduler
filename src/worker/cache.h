@@ -1,6 +1,7 @@
 #ifndef WORKER_CACHE_H
 #define WORKER_CACHE_H
 
+long long mtime_ns(const struct stat *st);
 void cache_evict(const char *keep);
 bool cache_init(void);
 void cache_touch(const char *path);
