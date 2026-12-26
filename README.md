@@ -265,9 +265,3 @@ The rest of this document covers usage details, design decisions and known limit
 - **A job that prints very fast stalls the worker.** Every 500 ms the worker reads and sends a job's new output until it has caught up, so a job like `yes` keeps it busy. Heartbeats go out late (the worker can turn SUSPECTED, or DEAD on a slow link) and its other checks wait. Nothing limits the size of `output.log` either: `yes` fills a 4 GB `/tmp` in a few seconds.
 - **A cancelled or preempted job loses its last output.** The worker kills it without a final read of `output.log`, so whatever it wrote in the last 500 ms or so is never sent.
 
-## AI usage
-
-- Sanyam: https://claude.ai/share/be76eb3e-c462-4dcc-9c04-f9d157793eaa
-- Saanvi: https://claude.ai/share/0570ed5a-2621-4104-8265-5b94ae87f068
-- Athmeeya: https://share.gemini.google/UEf5u8qZBd2y
-- After the course ended, this README was reorganised and expanded with Claude Code.
