@@ -1,17 +1,144 @@
-# OSN Course Project
+# Distributed Job Scheduler
 
-## Building
+A distributed job scheduler written from scratch in C. Clients submit programs with CPU, memory and time limits. A central scheduler picks a worker machine for each one, sends the program over TCP, streams its output back, and recovers its jobs if a worker dies.
 
-```sh
-make              # builds scheduler, worker and client in the project root
-make scheduler    # or: make sch / make worker / make client
-make clean        # removes build/ and the three binaries
-make format       # clang-format on src/ and include/ (needs clang-format 18+)
+It uses only POSIX and OS APIs, plus one small bundled SHA-256 implementation, and runs on Linux and macOS. Built by a team of three as an Operating Systems course project.
+
+## Features
+
+**Scheduling**
+- FIFO and PRIORITY modes, with aging so that low-priority jobs don't starve
+- Load-aware placement: prefers idle workers, then ones that already have the program cached
+- Preemption of jobs marked `-preemptible` when a priority 1 job needs the room
+- Fair share: a user running jobs on more than half of the cluster's cores is skipped while others are waiting
+- Job dependencies, job groups and recurring jobs
+
+**Fault tolerance**
+- Heartbeats every 2 s; a silent worker becomes SUSPECTED, then DEAD, and its jobs are requeued (up to 3 attempts)
+- Checkpoints: a job that saves its state resumes from there after a crash or a migration
+- `migrate` moves a running job to another worker, and `drain` retires a worker without losing its jobs
+- Workers and clients find the scheduler by UDP discovery and reconnect after a dropped connection
+
+**Running jobs**
+- Each job runs in its own folder and process group, as an unprivileged user when the worker runs as root
+- Memory, process-count and wall-clock limits, with a clear reason when a job is killed or crashes
+- Live output with `logs -f`, plus memory, page-fault and CPU-time figures in `status`
+- Programs are checked by SHA-256 and kept in an LRU cache on each worker
+
+## Architecture
+
+```text
+ +----------+                 +---------------+                 +----------+   fork/exec
+ | client 1 |<---- TCP ------>|   scheduler   |<---- TCP ------>| worker 1 |-------------> jobs
+ +----------+  commands,      |               |  programs,      +----------+
+ +----------+  replies,       | queue, crons, |  heartbeats,    +----------+
+ | client N |  events, logs   | worker table  |  output,        | worker N |-------------> jobs
+ +----------+<--------------->|               |  checkpoints    +----------+
+                              +---------------+<--------------->
 ```
 
-## Special instructions
+Each program is a single-threaded `poll()` event loop. They exchange length-prefixed binary messages, defined in [include/proto.h](include/proto.h).
 
-- **Run the worker under `sudo`** Without root, jobs run as your own user, with no `chown` and no `setuid`. The process limit (64) then counts all of your own processes, so a job that forks may fail at once.
+| Path | Contents |
+|---|---|
+| [src/scheduler/](src/scheduler/) | Queue, placement, preemption, dependencies, crons, worker tracking |
+| [src/worker/](src/worker/) | Running and limiting jobs, program cache, checkpoints, resource usage |
+| [src/client/](src/client/) | Interactive prompt and commands |
+| [include/](include/) | Shared code: protocol, networking, discovery, logging, limits |
+| [lib/](lib/) | Third-party SHA-256 by Brad Conte |
+| [sample_test/](sample_test/) | Sample jobs and a walkthrough of each feature |
+
+## Quick start
+
+You need `make` and a C compiler with C23 (or `-std=c2x`) support: GCC 9+ or Clang 9+.
+
+```sh
+make                  # builds scheduler, worker and client in the project root
+make -C sample_test   # builds the sample jobs
+```
+
+Then use one terminal for each program:
+
+```sh
+./scheduler 8080 PRIORITY                             # or FIFO
+sudo ./worker 127.0.0.1 8080 -cores 2 -ram 1024
+./client 127.0.0.1 8080 -user alice
+```
+
+At the `client>` prompt:
+
+```text
+nodes
+submit ./sample_test/long -cores 1 -ram 50 -time 20 -prio 2
+logs 1 -f
+```
+
+Workers can run on other machines on the network. Run clients on the scheduler's machine, because the scheduler opens submitted programs by their absolute path.
+
+Other targets: `make scheduler`, `make worker`, `make client`, `make clean`, and `make format` (needs clang-format 18+).
+
+## Example: moving a running job
+
+`counter` counts up and saves its progress as it goes. Here it is moved between two workers (output trimmed):
+
+```text
+client> submit ./sample_test/counter -cores 1 -ram 50 -time 120 -prio 2
+[Client] Job ID assigned: 1
+[Event] Job 1 RUNNING on Worker 1001.
+client> migrate 1
+[Client] Migrating Job 1 off Worker 1001. It will resume from checkpoint #2.
+[Event] Job 1 stopped on Worker 1001 and moved back to QUEUED; it resumes from checkpoint #2.
+[Event] Job 1 RUNNING on Worker 1002.
+client> logs 1
+...
+step 12
+step 13
+--- migrated off Worker 1001 ---
+RESUMED from saved step 10
+step 10
+step 11
+```
+
+A job supports this by writing its state to `$OSN_CHECKPOINT_DIR/state` and reading it back when it starts. See [sample_test/src/counter.c](sample_test/src/counter.c).
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `submit <binary> <flags>` | Submit a job |
+| `status <id>` | Show a job's state, resource use and latest checkpoint |
+| `logs <id> [-f]` | Print a job's output; `-f` follows it live |
+| `cancel <id>` | Cancel a job |
+| `migrate <id>` | Move a running job off its worker |
+| `nodes` | List the workers with their free resources and load |
+| `crons` / `cancel-cron <id>` | List or stop recurring jobs |
+
+| `submit` flag | Meaning |
+|---|---|
+| `-cores <n>` `-ram <MB>` `-time <sec>` `-prio <1-3>` | Required. Priority 1 is the highest. |
+| `-gpu <n>` | GPUs to reserve |
+| `-group <id>` | Put the job in a group |
+| `-depends-on <ids,gN>` | Wait for these jobs or groups to complete |
+| `-every <sec>` | Run repeatedly; can't be combined with `-depends-on` |
+| `-preemptible` | Let a priority 1 job take this job's place |
+
+On a worker, type `drain` or press Ctrl+C to finish its current jobs and leave.
+
+## Team
+
+Main areas by commit history:
+
+- **Saanvi** ([saanvi207](https://github.com/saanvi207)): command protocol and client command loop, `submit` and `status`, FIFO/PRIORITY scheduling with aging, initial job execution, checkpoints and migration, running jobs on macOS
+- **Sanyam** (sanyamseac): project setup, connections, heartbeats and rescue, load-aware placement, job isolation and limits, cancel, logs, telemetry, draining
+- **Athmeeya** (Athmeeya2006): scheduler startup and discovery replies, program transfer and hashing, events and job results, dependencies and groups, fair share, crons, preemption
+
+---
+
+The rest of this document covers usage details, design decisions and known limitations.
+
+## Usage notes
+
+- **Run the worker under `sudo`.** Without root, jobs run as your own user, with no `chown` and no `setuid`. The process limit (64) then counts all of your own processes, so a job that forks may fail at once.
 - **Several workers on one machine:** give each its own `OSN_CACHE_DIR` using env vars. `OSN_CACHE_SIZE_MB` must be a whole number of at least 1, or the worker refuses to start.
 - **Cached programs** are stored as `<sha256>-<name>` in the cache folder.
 - **`<binary>`:**
@@ -22,7 +149,7 @@ make format       # clang-format on src/ and include/ (needs clang-format 18+)
   - To kill it, use `kill <pid>`. The worker kills its jobs and exits, and the scheduler marks it SUSPECTED, then DEAD.
 - **Limits and timings** are all `#define`s in [include/common.h](include/common.h).
 
-## Assumptions and choices
+## Design decisions
 
 ### General
 
@@ -36,7 +163,7 @@ make format       # clang-format on src/ and include/ (needs clang-format 18+)
   - It runs one command at a time. Lines typed while it waits for a reply run afterwards.
   - An invalid `-user` exits with a usage message instead of prompting.
 
-### Connecting (2, 3)
+### Connecting
 
 - **At startup:** a worker or client that can't connect, after both discovery and the fallback, exits.
 - **After a dropped connection:**
@@ -45,7 +172,7 @@ make format       # clang-format on src/ and include/ (needs clang-format 18+)
   - Ctrl+C on a worker that is reconnecting quits at once.
 - **Worker IDs** start at 1001 and are never reused. The table holds 128 workers; when it is full, the oldest DEAD worker's slot is reused.
 
-### Heartbeats and rescue (4C, 4D)
+### Heartbeats and rescue
 
 - **When a worker is declared SUSPECTED or DEAD:**
   - A heartbeat counts as missed 0.5 s after it was due, so a silent worker is SUSPECTED at 2.5 s and DEAD at 6.5 s.
@@ -59,7 +186,7 @@ make format       # clang-format on src/ and include/ (needs clang-format 18+)
   - A rescued job keeps its place in the queue and the aging it had reached.
   - Its output gets a `--- attempt N (Worker M died) ---` line.
 
-### Queue and scheduling (4A, 4B)
+### Queue and scheduling
 
 - **The 1024 limit:**
   - It counts QUEUED jobs only.
@@ -67,11 +194,11 @@ make format       # clang-format on src/ and include/ (needs clang-format 18+)
   - Jobs the scheduler puts back itself still go in, and so do WAITING jobs whose dependencies have finished.
 - **Hashing first:** a job is only tried once its program has been hashed. FIFO waits for the hash; PRIORITY moves on to the next job.
 - **Aging** counts only time spent QUEUED, and it carries over across requeues.
-- **Tiebreak:** after the spec's tiebreaks (idle, cached, CPU, jobs), the lower worker ID wins.
+- **Tiebreak:** after the main tiebreaks (idle, cached, CPU, jobs), the lower worker ID wins.
 
-### Running jobs (5)
+### Running jobs
 
-- **Job folder:** the worker, not the child, creates `/tmp/osn_job_<id>`, copies the program in and creates `output.log` before forking. The child then does `chdir`, `chown` and the rest of the five steps, in order.
+- **Job folder:** the worker, not the child, creates `/tmp/osn_job_<id>`, copies the program in and creates `output.log` before forking. The child then does `chdir`, `chown` and the rest of the setup steps, in order.
 - **Process groups:** each job runs in its own process group, and every kill is `kill(-pid, SIGKILL)`, so the job's children die with it.
 - **`-ram`:**
   - The worker checks each job's resident memory every 500 ms, on Linux and macOS alike, and kills it with "Memory limit exceeded".
@@ -83,7 +210,7 @@ make format       # clang-format on src/ and include/ (needs clang-format 18+)
   - Any `execvp` failure is exit 127, reported as "command not found".
 - **Cleanup:** the job folder is deleted after the last output and checkpoint are sent, just before the final report.
 
-### Cancel, logs, dependencies (5C, 6, 8)
+### Cancel, logs, dependencies
 
 - **Cancelling a RUNNING job** marks it CANCELLED as soon as the kill is sent. Its cores and RAM stay booked until the worker confirms the job has stopped.
 - **`logs -f`:**
@@ -91,13 +218,13 @@ make format       # clang-format on src/ and include/ (needs clang-format 18+)
   - Each connection can follow one job at a time.
 - **Dependencies:** depending on a job that has already failed or been cancelled gives a job that is CANCELLED at once, not a rejection.
 
-### Draining (9)
+### Draining
 
 - A DRAINING worker never turns SUSPECTED.
 - Once it has drained, it disappears from `nodes`.
 - If it disconnects while it still has jobs, it goes DEAD on the normal timeline and its jobs are rescued.
 
-### Preemption (10)
+### Preemption
 
 - **Who can preempt:** only a job *submitted* with priority 1; reaching priority 1 by aging doesn't count. Preemption also works under FIFO, when that job is at the head of the queue.
 - **Choosing victims:**
@@ -106,11 +233,11 @@ make format       # clang-format on src/ and include/ (needs clang-format 18+)
   - It then drops any victim that isn't needed. So it can kill one higher-priority job instead of two lower-priority ones.
 - **Kept room:** until the priority 1 job starts, the worker it preempted on is kept for it. Jobs after it in a pass can't use that worker; jobs before it (older, or aged to priority 1) still come first.
 
-### Cron (12)
+### Cron
 
 - If the timer falls behind, the missed runs are skipped instead of being started in a burst.
 
-### Caching (13)
+### Caching
 
 - **Hashing:** a program file is hashed again if its size or modification time has changed.
 - **The scheduler's view** of a worker's cache is exactly what the worker last reported: at registration, and after each store and eviction.
@@ -119,10 +246,10 @@ make format       # clang-format on src/ and include/ (needs clang-format 18+)
   - "Used" means the file's modification time, which is set whenever a job starts from it, so the order survives a restart.
   - Eviction also runs at startup.
   - If only protected files are left, the cache stays over its limit.
-- **A program the scheduler can't read at submit** is rejected, instead of being "run by path" as Section 13 says. The worker wouldn't have that file either.
+- **A program the scheduler can't read at submit** is rejected, instead of being run by path as the course spec says. The worker wouldn't have that file either.
 - **A program that changed or became unreadable** by the time a resend is needed: the job is requeued without costing an attempt, and the program is hashed again.
 
-### Checkpoints (14)
+### Checkpoints
 
 - **Numbering:** the scheduler numbers checkpoints itself, so the numbers continue across workers.
 - **What gets sent:** only a regular file with a single link, owned by the job's user and at most 64 KB. This stops a job from making the root worker send some other file through a symlink.
@@ -138,6 +265,9 @@ make format       # clang-format on src/ and include/ (needs clang-format 18+)
 - **A job that prints very fast stalls the worker.** Every 500 ms the worker reads and sends a job's new output until it has caught up, so a job like `yes` keeps it busy. Heartbeats go out late (the worker can turn SUSPECTED, or DEAD on a slow link) and its other checks wait. Nothing limits the size of `output.log` either: `yes` fills a 4 GB `/tmp` in a few seconds.
 - **A cancelled or preempted job loses its last output.** The worker kills it without a final read of `output.log`, so whatever it wrote in the last 500 ms or so is never sent.
 
-## AI Usage
+## AI usage
 
 - Sanyam: https://claude.ai/share/be76eb3e-c462-4dcc-9c04-f9d157793eaa
+- Saanvi: https://claude.ai/share/0570ed5a-2621-4104-8265-5b94ae87f068
+- Athmeeya: https://share.gemini.google/UEf5u8qZBd2y
+- After the course ended, this README was reorganised and expanded with Claude Code.
