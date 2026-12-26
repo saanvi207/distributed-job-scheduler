@@ -124,17 +124,6 @@ A job supports this by writing its state to `$OSN_CHECKPOINT_DIR/state` and read
 
 On a worker, type `drain` or press Ctrl+C to finish its current jobs and leave.
 
-## Team
-
-Main areas by commit history:
-
-- **Saanvi** ([saanvi207](https://github.com/saanvi207)): command protocol and client command loop, `submit` and `status`, FIFO/PRIORITY scheduling with aging, initial job execution, checkpoints and migration, running jobs on macOS
-- **Sanyam** (sanyamseac): project setup, connections, heartbeats and rescue, load-aware placement, job isolation and limits, cancel, logs, telemetry, draining
-- **Athmeeya** (Athmeeya2006): scheduler startup and discovery replies, program transfer and hashing, events and job results, dependencies and groups, fair share, crons, preemption
-
----
-
-The rest of this document covers usage details, design decisions and known limitations.
 
 ## Usage notes
 
